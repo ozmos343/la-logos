@@ -1,0 +1,64 @@
+== filler + jargon
+  raw:        Um so the Casu Deck build, uh, it broke the la playa queue again, you know?
+  rules-only: um so the casu-deck build, uh, it broke the la.playa queue again, you know?   [rules-only (no llm)]
+  llm_good:   so the casu-deck build broke the la.playa queue again?
+              [llm+rules] inserted=0.00 dropped_content=0.21
+  llm_bad:   um so the casu-deck build, uh, it broke the la.playa queue again, you know?
+              [fallback: divergence check rejected llm output] inserted=0.54 dropped_content=0.43
+
+== self-correction time
+  raw:        Let's meet at 5, actually 6, no wait, 6:30 works better.
+  rules-only: let's meet at 5, actually 6, no wait, 6:30 works better.   [rules-only (no llm)]
+  llm_good:   let's meet at 6:30, that works better.
+              [llm+rules] inserted=0.12 dropped_content=0.42
+  llm_bad:   let's meet at 5, actually 6, no wait, 6:30 works better.
+              [fallback: divergence check rejected llm output] inserted=0.50 dropped_content=0.58
+
+== self-correction jargon
+  raw:        The ip tables rule, I mean the iptables chain, is dropping the baca lima packets.
+  rules-only: the iptables rule, i mean the iptables chain, is dropping the bacalima packets.   [rules-only (no llm)]
+  llm_good:   the iptables chain is dropping the bacalima packets.
+              [llm+rules] inserted=0.00 dropped_content=0.38
+  llm_bad:   the iptables rule, i mean the iptables chain, is dropping the bacalima packets.
+              [fallback: divergence check rejected llm output] inserted=0.56 dropped_content=0.69
+
+== register preservation (should barely change)
+  raw:        I don't know man, it's like, the whole thing just feels off, right?
+  rules-only: i don't know man, it's like, the whole thing just feels off, right?   [rules-only (no llm)]
+  llm_good:   i don't know man, the whole thing just feels off, right?
+              [llm+rules] inserted=0.00 dropped_content=0.08
+  llm_bad:   i don't know man, it's like, the whole thing just feels off, right?
+              [fallback: divergence check rejected llm output] inserted=0.60 dropped_content=0.62
+
+== names + acronyms lowercase
+  raw:        Tell Tacitus the WPF shell talks to the API over, uh, HTTP.
+  rules-only: tell tacitus the wpf shell talks to the api over, uh, http.   [rules-only (no llm)]
+  llm_good:   tell tacitus the wpf shell talks to the api over http.
+              [llm+rules] inserted=0.00 dropped_content=0.00
+  llm_bad:   tell tacitus the wpf shell talks to the api over, uh, http.
+              [fallback: divergence check rejected llm output] inserted=0.27 dropped_content=0.25
+
+== repetition collapse
+  raw:        The the overlay, the overlay preview needs to wait, wait, 350 milliseconds.
+  rules-only: the the overlay, the overlay preview needs to wait, wait, 350 milliseconds.   [rules-only (no llm)]
+  llm_good:   the overlay preview needs to wait 350 milliseconds.
+              [llm+rules] inserted=0.00 dropped_content=0.33
+  llm_bad:   the the overlay, the overlay preview needs to wait, wait, 350 milliseconds.
+              [fallback: divergence check rejected llm output] inserted=0.77 dropped_content=0.75
+
+== model wanders / summarizes (must fall back)
+  raw:        So I was thinking we could do the go brain first and then the WPF shell and then wire the keybinds into the registry thing that deck already has, and uh, yeah that seems like the order.
+  rules-only: so i was thinking we could do the go brain first and then the wpf shell and then wire the keybinds into the registry thing that deck already has, and uh, yeah that seems like the order.   [rules-only (no llm)]
+  llm_good:   so i was thinking we could do the go brain first, then the wpf shell, then wire the keybinds into the registry thing deck already has. that seems like the order.
+              [llm+rules] inserted=0.03 dropped_content=0.16
+  llm_bad:   so i was thinking we could do the go brain first and then the wpf shell and then wire the keybinds into the registry thing that deck already has, and uh, yeah that seems like the order.
+              [fallback: divergence check rejected llm output] inserted=0.44 dropped_content=0.81
+
+== model invents content (must fall back)
+  raw:        Push the la logos spec when you get a chance.
+  rules-only: push the la.logos spec when you get a chance.   [rules-only (no llm)]
+  llm_good:   push the la.logos spec when you get a chance.
+              [llm+rules] inserted=0.00 dropped_content=0.00
+  llm_bad:   push the la.logos spec when you get a chance.
+              [fallback: divergence check rejected llm output] inserted=0.56 dropped_content=0.11
+

@@ -1,0 +1,32 @@
+{
+  "model": "whisper small int8 (faster-whisper, multilingual)",
+  "load_s": 9.783498609000162,
+  "rss_mb_after_load": 619.55078125,
+  "takes": {
+    "take_5s_5s.wav": {
+      "latency_s": 9.074307358999704,
+      "text": "Phantom classes and the gentrification is meaning. Section 1, the architect"
+    },
+    "take_20s_10s.wav": {
+      "latency_s": 8.490821415000028,
+      "text": "and deduced a subterranean alien shadow government funded by CIA heroine William Bill Cooper"
+    },
+    "take_45s_15s.wav": {
+      "latency_s": 12.606918165000025,
+      "text": "You need a photocopier. In 1991, he published Behold a Pale Horse. He photocopied a fringe pamphlets, forged documents, and mid-century occultism. Staple them together and present them."
+    },
+    "take_70s_10s.wav": {
+      "latency_s": 13.698781683000107,
+      "text": "for two completely disjointed demographics. It was the tactical bible for 1990s rural anti-government militiamen stockpiling beings in the woods and it was a massive underground state."
+    },
+    "take_95s_15s.wav": {
+      "latency_s": 12.185093248000157,
+      "text": "team in 1972, he saw the REAL classified folders because he believed he had already glimpsed. The smoking gun, every unhinged pamphlet or obvious forge we can encounter a decade later, was completely exempt from the burden of proof."
+    }
+  },
+  "full": {
+    "latency_s": 85.90872801000023,
+    "text": "The supposedly secret history of everything. On behold a pale horse, phantom classes, and the gentrification of meaning. Section 1, the architect of the American ghost hunt. If you want to reverse engineer the modern American reality distortion field, you have to start with a guy who looked at a skip number in a bureaucratic filing cabinet and deduced a subterranean alien shadow government funded by CIA heroine. William Bill Cooper was a former United States Navy Petty officer who operated on two load-bearing axioms. Coincidence, mathematical impossibility, and secrecy is just a mouse with a security clearance. With those two rules, you don't need evidence. You need a photocopier. In 1991, he published Behold a Pale Horse. He photocopied a fringe pamphlets, forged documents, and mid-century occultism, stapled them together and presented the pile as a classified briefing that had finally escaped containment. Against all reasonable odds, this sprawling artifact became the foundational uritext for two completely disjointed demographics. It was the tactical bible for 1990s royal anti-government militiamen stockpiling beans in the woods, and it was a massive underground staple in the golden era of east coast hip hop. To the McVeigh Reddit, Tupac Reddit, the Wu-Tang claim passed it around. The epistemological engine under the hood of Cooper's work rested on his claim that, while serving on a naval intelligence briefing team in 1972, he saw the real classified folders because he believed he had already glimpsed. The smoking gun, every unhinged pamphlet or obvious forgery he encountered a decade later was completely exempt from the burden of proof. It didn't have to prove itself, it just had to confirm the shape of the shadows that he already knew were there."
+  },
+  "rss_mb_peak": 635.33203125
+}

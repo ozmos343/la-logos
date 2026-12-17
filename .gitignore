@@ -1,0 +1,5 @@
+eval/models/
+eval/audio/
+__pycache__/
+*.onnx
+*.wav
