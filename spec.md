@@ -134,12 +134,18 @@ beyond what falls out naturally, casu-deck integration, streaming insertion into
   bring a logos shell down: framework-dependent publish (shell drops to a few mb, needs
   .net 8 desktop runtime present — installer checks/installs it), single-file compression.
   trimming wpf is not safely supported (reflection/xaml), don't. measure at build time.
-- asr model + cleanup model. vm eval spike 2026-12-17 (eval/report.md): leaning strongly
-  parakeet tdt 0.6b v3 int8 — faster on dictation-shaped takes, shallower errors on oz's
-  voice, punctuation free; whisper small fallback. vm timings throttled (1.5 cpu cap), so
-  absolute latency vs <1s target, cleanup-llm adherence (no local llm on vm; rules half
-  measured 8/8 good pass, 8/8 bad fell back), and jargon sample all settle on the lenovo.
-- overlay preview cost: vm spike leans windowed re-decode or streaming model, not naive
-  full-prefix re-decode (quadratic). settles on lenovo.
-- divergence-check threshold: leaning inserted ≤ max(1, 5%), dropped content ≤ max(5, 35%),
-  compared post-rules. settles with real model outputs on the lenovo.
+- asr model: settled 2026-12-21 lenovo bench (eval/lenovo-report.md). parakeet tdt 0.6b
+  v3 int8 via sherpa-onnx, 4 threads (beats 6), resident (~879mb rss, load ~3.7s).
+  warm decode: 5s take 0.50s, 10s ~0.92s, 15s ~1.45s. <1s key-release-to-text met for
+  takes ≤10s asr-only; long takes need chunked/streaming decode or relaxed budget.
+- cleanup model: settled for v1. no resident ollama model fits <1s (lfm2/liquid-lfm
+  ~2s generate, ~3s+ chat on lenovo; lfm2 over-deletes, liquid-lfm copy-through on chat,
+  better via generate). v1 synchronous cleanup is rules-only; llm pass optional/async
+  (liquid-lfm via generate endpoint is the candidate).
+- overlay preview: settled shape. windowed 12s re-decode at reduced cadence (every ~2s
+  or vad pause); naive full-prefix out (46.5s cpu vs 26.9s windowed over 26 previews,
+  lenovo). preview text provisional.
+- divergence-check threshold: settled. inserted ≤ max(1, 5%), dropped content
+  ≤ max(5, 35%), post-rules — held against real lfm2/liquid-lfm output 2026-12-21.
+- jargon sample from oz still owed (parakeet no-prompt-biasing vs glossary
+  post-correction on real mangling).
