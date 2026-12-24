@@ -1,0 +1,114 @@
+// logos-brain is the la.logos sidecar: resident asr, cleanup, take
+// records, and the command endpoints the shell drives. It binds loopback
+// only; audio and text never leave the machine.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/casuconsulto/la-logos/internal/asr"
+	"github.com/casuconsulto/la-logos/internal/server"
+	"github.com/casuconsulto/la-logos/internal/store"
+)
+
+func main() {
+	addr := flag.String("addr", "127.0.0.1:47841", "loopback listen address")
+	dataDir := flag.String("data", "", "data directory (default ~/.la-logos)")
+	modelDir := flag.String("model-dir", "", "parakeet model dir (encoder.int8.onnx etc); empty = asr unavailable")
+	worker := flag.String("asr-worker", "", "asr worker script (default: asr/parakeet_worker.py beside the binary, then ./asr/parakeet_worker.py)")
+	python := flag.String("python", "python3", "python interpreter for the asr worker")
+	threads := flag.Int("threads", 4, "asr inference threads (4 measured faster than 6 on the lenovo)")
+	fakeText := flag.String("fake-asr", "", "scripted transcript for every take; for trying the shell without a model")
+	flag.Parse()
+
+	dir := *dataDir
+	if dir == "" {
+		var err error
+		if dir, err = server.DataDir(); err != nil {
+			log.Fatal(err)
+		}
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if n, err := st.SweepAudio(time.Now()); err != nil {
+		log.Printf("audio sweep: %v", err)
+	} else if n > 0 {
+		log.Printf("audio sweep: deleted %d expired take audio files", n)
+	}
+	go func() {
+		for range time.Tick(time.Hour) {
+			if _, err := st.SweepAudio(time.Now()); err != nil {
+				log.Printf("audio sweep: %v", err)
+			}
+		}
+	}()
+
+	recognizer := buildRecognizer(*fakeText, *modelDir, *worker, *python, *threads)
+	defer recognizer.Close()
+
+	srv, err := server.New(st, recognizer, filepath.Join(dir, "tmp"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	host, _, err := net.SplitHostPort(*addr)
+	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
+		log.Fatalf("addr must be loopback, got %q", *addr)
+	}
+	ready, state := recognizer.Ready()
+	log.Printf("logos-brain on http://%s data=%s asr_ready=%v (%s)", *addr, dir, ready, state)
+	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
+}
+
+func buildRecognizer(fakeText, modelDir, worker, python string, threads int) asr.Recognizer {
+	if fakeText != "" {
+		return asr.Fake{Text: fakeText}
+	}
+	if modelDir == "" {
+		return asr.Unavailable{Reason: "no -model-dir given; pass the parakeet model directory"}
+	}
+	script := worker
+	if script == "" {
+		script = findWorkerScript()
+	}
+	if script == "" {
+		return asr.Unavailable{Reason: "asr/parakeet_worker.py not found beside the binary or in the working directory; pass -asr-worker"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	w, err := asr.StartWorker(ctx, python, script,
+		"--model-dir", modelDir, "--threads", fmt.Sprint(threads))
+	if err != nil {
+		// The brain still serves cleanup/takes/glossary; dictation stops
+		// fail loudly until the worker is fixed and the brain restarted.
+		log.Printf("asr worker failed to start: %v", err)
+		return asr.Unavailable{Reason: strings.TrimSpace(err.Error())}
+	}
+	return w
+}
+
+func findWorkerScript() string {
+	candidates := []string{filepath.Join("asr", "parakeet_worker.py")}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append([]string{
+			filepath.Join(filepath.Dir(exe), "asr", "parakeet_worker.py"),
+		}, candidates...)
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	return ""
+}

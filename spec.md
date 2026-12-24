@@ -5,7 +5,12 @@ la.prat, la.steno, la.logia, la.logos). standalone v1 is la.logos; deck module i
 same name both lives, no rename at port time.
 
 drafted 2026-12-17 from oz/tacitus discussion. research + decision log: `research.md`.
-status: discussion draft. no build until oz settles the open questions at the end.
+status: building. open questions settled by the lenovo bench (below); oz said
+make it happen 2026-12-24. slice 1 (the go brain: command endpoints, resident
+asr worker seam, rules cleanup + divergence gate, take records, glossary
+proposals) is built and vm-tested. slice 2 is the wpf shell against
+`docs/shell-contract.md`. still owed: oz's jargon dictation sample, shell
+publish size measured at shell build time.
 
 ## what this is
 
@@ -79,8 +84,13 @@ three layers, same as research.md, with layer 3 as roadmap:
      semantic layer) even while standalone, so the deck port forces no relearn.
 
 2. asr + cleanup (the brain, portable, own local service)
-   - local asr, resident model, never loaded per take. candidate: parakeet tdt 0.6b v3 int8
-     via sherpa-onnx/onnx-asr on the lenovo cpu (ryzen 5 5500u, 40gb ram, no discrete gpu).
+   - local asr, resident model, never loaded per take. parakeet tdt 0.6b v3 int8
+     via sherpa-onnx on the lenovo cpu (ryzen 5 5500u, 40gb ram, no discrete gpu),
+     settled by bench. runs as a python worker process the brain launches
+     (`asr/parakeet_worker.py`, json lines), not sherpa-onnx go bindings: the
+     bindings are cgo and would tie the brain's windows build to a C toolchain
+     and per-platform shared libraries; the python package is the measured
+     shape. recognizer sits behind an interface in the brain, swappable.
      whisper small.en is the fallback. model choice gets settled by a hands-on eval on oz's
      real speech and vocabulary, not by spec fiat.
    - known parakeet weakness: no prompt/glossary biasing. jargon is fixed post-asr:

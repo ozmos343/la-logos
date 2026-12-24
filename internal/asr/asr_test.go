@@ -1,0 +1,36 @@
+package asr
+
+import (
+	"context"
+	"os/exec"
+	"testing"
+	"time"
+)
+
+func TestWorkerProtocol(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	w, err := StartWorker(ctx, "python3", "testdata/fake_worker.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	if ready, _ := w.Ready(); !ready {
+		t.Fatal("worker not ready after ping")
+	}
+	res, err := w.Transcribe(ctx, "whatever.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != "Um the Casu Deck build broke la playa" || res.DecodeMS != 42 {
+		t.Fatalf("unexpected result %+v", res)
+	}
+	// second request stays in sync
+	if _, err := w.Transcribe(ctx, "whatever.wav"); err != nil {
+		t.Fatal(err)
+	}
+}

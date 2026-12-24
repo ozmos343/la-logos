@@ -1,5 +1,9 @@
 eval/models/
 eval/audio/
+eval/.ssh/
 __pycache__/
 *.onnx
 *.wav
+/logos-brain
+/logos-brain.exe
+*.test
