@@ -6,11 +6,12 @@ same name both lives, no rename at port time.
 
 drafted 2026-12-17 from oz/tacitus discussion. research + decision log: `research.md`.
 status: building. open questions settled by the lenovo bench (below); oz said
-make it happen 2026-12-24. slice 1 (the go brain: command endpoints, resident
-asr worker seam, rules cleanup + divergence gate, take records, glossary
-proposals) is built and vm-tested. slice 2 is the wpf shell against
-`docs/shell-contract.md`. still owed: oz's jargon dictation sample, shell
-publish size measured at shell build time.
+make it happen 2026-12-24. slice 1 (the go brain) is built and vm-tested.
+slice 2 (the wpf shell against `docs/shell-contract.md`: caps gestures,
+winmm capture with pre-roll, overlay preview, paste insertion, tray +
+settings, brain attach-or-spawn) is built and ci-tested on windows.
+still owed: device proof on the lenovo (gesture feel, insertion in real
+apps, first real decode), oz's jargon dictation sample.
 
 ## what this is
 
@@ -139,11 +140,13 @@ beyond what falls out naturally, casu-deck integration, streaming insertion into
   cancels the just-started take and toggles caps instead; the overlay never appeared, so
   there's no flicker and no fragment. hold never flips caps state; the hook swallows caps
   presses so no gesture leaks a caps toggle except the deliberate double-tap.
-- shell size: deck's ~70mb is mostly the self-contained .net runtime (verified in
-  LaplayaWpf.csproj: net8.0-windows, self-contained, single-file, untrimmed). options to
-  bring a logos shell down: framework-dependent publish (shell drops to a few mb, needs
-  .net 8 desktop runtime present — installer checks/installs it), single-file compression.
-  trimming wpf is not safely supported (reflection/xaml), don't. measure at build time.
+- shell size: settled 2026-12-25, measured in ci. framework-dependent
+  `logos-shell.exe` is 0.21mb (8.04mb folder with the brain beside it) and
+  needs the .net 8 desktop runtime present; self-contained single-file
+  compressed is 64.78mb (72.65mb with native dlls), no runtime needed —
+  the casu-deck ~70mb shape, because it is the .net runtime. trimming wpf
+  is not safely supported (reflection/xaml), don't. framework-dependent
+  is the default; runtime presence on the lenovo is a device check.
 - asr model: settled 2026-12-21 lenovo bench (eval/lenovo-report.md). parakeet tdt 0.6b
   v3 int8 via sherpa-onnx, 4 threads (beats 6), resident (~879mb rss, load ~3.7s).
   warm decode: 5s take 0.50s, 10s ~0.92s, 15s ~1.45s. <1s key-release-to-text met for

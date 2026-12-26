@@ -5,12 +5,13 @@ release, and lightly cleaned lowercase text lands at the cursor in
 whatever app you are using. no word caps and no cloud — audio never
 leaves the machine.
 
-**status: the brain is built; the shell is next.** `logos-brain` (go)
-serves the dictation command endpoints with resident speech
-recognition, cleanup, take history, and the glossary. the windows
-shell that owns the hotkey, capture, overlay, and text insertion is
-the next slice; its contract with the brain is written down in
-`docs/shell-contract.md`, so there is no end-user app to download yet.
+**status: brain and shell are built; device proof is owed.** the go
+brain serves the dictation command endpoints with resident speech
+recognition, cleanup, take history, and the glossary. the wpf shell
+owns the caps lock gestures, capture, overlay, and text insertion,
+driving the brain over `docs/shell-contract.md`. both halves build
+and test in ci on windows; neither has run on the target laptop yet,
+so there is no download — build from source below.
 
 ## why
 
@@ -23,12 +24,15 @@ usage limit.
 
 ## how it works
 
-- **shell** (windows, wpf, next slice): global hotkey (hold caps lock
-  to talk, tap to toggle, double-tap for caps), a live overlay
-  preview while speaking, and text insertion at the cursor via
-  clipboard paste with a key-injection fallback. the shell is
-  disposable by design; a future casu-deck module drives the same
-  brain endpoints.
+- **shell** (`shell/`, windows, wpf): caps lock gestures — hold to
+  talk, tap to toggle, double-tap for actual caps lock, esc cancels —
+  with ~500ms pre-roll, a live overlay preview (windowed 12s
+  re-decode every ~2s), and text insertion at the cursor via
+  clipboard paste with save/restore and a key-injection fallback.
+  capture is winmm at 16khz mono, always open into a discarded ring
+  buffer so the pre-roll is warm; nothing is stored or sent until a
+  take stops. the shell is disposable by design; a future casu-deck
+  module drives the same brain endpoints.
 - **brain** (`cmd/logos-brain`, go, loopback only): dictation as
   commands in a registry — press edge is `dictation.start`, release
   edge is `dictation.stop` — plus preview, take history, and glossary
@@ -51,7 +55,30 @@ usage limit.
   corrections become proposals that get approved, never silent
   writes. nothing is uploaded, no telemetry.
 
-## run the brain
+## run it
+
+the shell attaches to a brain already answering on
+`http://127.0.0.1:47841`, or spawns `logos-brain.exe` sitting beside
+it. settings (brain url, max take, overlay, model dir, python) live
+in `%AppData%\la-logos\settings.json`, editable from the tray icon.
+
+publish sizes, measured in ci (windows, net8.0):
+
+- framework-dependent: `logos-shell.exe` 0.21mb; the whole folder
+  with `logos-brain.exe` beside it is 8.04mb. needs the .net 8
+  desktop runtime installed — check with `dotnet --list-runtimes`
+  for `Microsoft.WindowsDesktop.App 8.x`; if it is missing the shell
+  will not start, use the self-contained build instead.
+- self-contained single-file, compressed: `logos-shell.exe`
+  64.78mb, 72.65mb with its native dlls. no runtime needed. the
+  size is the .net runtime, same as casu-deck's ~70mb; there is no
+  trimming wpf safely, so framework-dependent is the default.
+
+```
+dotnet publish shell/Logos.Shell -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+```
+
+## run the brain alone
 
 ```
 go build -o logos-brain ./cmd/logos-brain
@@ -69,11 +96,17 @@ default `127.0.0.1:47841`), `-data`, `-asr-worker`, `-threads`
 
 ```
 go test ./...
+dotnet test shell/Logos.Core.Tests
 ```
 
 ## structure
 
 - `cmd/logos-brain/` — the brain binary.
+- `shell/Logos.Shell/` — the wpf shell: caps hook, capture, overlay,
+  insertion, tray, settings.
+- `shell/Logos.Core/` — pure shell logic: gesture state machine,
+  pre-roll/window wav slicing, insertion planner, brain client.
+- `shell/Logos.Core.Tests/` — core unit tests.
 - `internal/cleanup/` — rules, glossary, divergence check; ported
   from the measured eval code, thresholds unchanged.
 - `internal/asr/` — recognizer seam and the resident worker client.
