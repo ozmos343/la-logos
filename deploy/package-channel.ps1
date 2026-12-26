@@ -60,6 +60,23 @@ $dllSha = (Get-FileHash $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($manifest.sha256 -ne $dllSha) {
   throw "module.json sha256 $($manifest.sha256) != dll $dllSha"
 }
+# one computed version stamp everywhere: module.json
+# version == dll informational version == channel
+# component version. host refused build 12 for bare
+# 0.2.0 in module.json vs full stamp in the dll.
+$version = $manifest.version
+if ($version -notmatch "\+build\.$Build\.$Sha$") {
+  throw "module.json version $version is not the full stamp for build $Build sha $Sha"
+}
+$versionUtf16 = [Text.Encoding]::Latin1.GetString(
+  [Text.Encoding]::Unicode.GetBytes($version))
+if (-not $dllLatin.Contains($version) -and
+    -not $dllLatin.Contains($versionUtf16)) {
+  throw "compiled module does not carry version stamp $version; module.json/dll would disagree"
+}
+if ($manifest.build -ne $Build) {
+  throw "module.json build $($manifest.build) != channel build $Build"
+}
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $zipName = 'casu-deck-module-la.logos.zip'
@@ -81,7 +98,6 @@ $files = Get-ChildItem $ModuleDir -Recurse -File |
       size = $_.Length
     }
   }
-$version = "$($manifest.version)+build.$Build.$Sha"
 $channel = [ordered]@{
   channel_version = 1
   module_id = 'la.logos'

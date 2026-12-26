@@ -52,11 +52,17 @@ jobs:
             -replace '0{64}', $brainSha |
             Set-Content module/la.logos/BrainDependencySha256.cs -Encoding utf8
           $sha = $env:GITHUB_SHA.Substring(0, 7)
+          # one computed stamp: dll informational version,
+          # module.json version, and channel component
+          # version all carry this exact value; packaging
+          # asserts equality (host refused build 12 when
+          # module.json stayed bare 0.2.0).
+          $version = "0.2.0+build.$env:GITHUB_RUN_NUMBER.$sha"
           dotnet publish module/la.logos/CasuDeck.LaLogos.csproj -c Release `
             -p:BrainSha256=$brainSha `
             -p:ModuleBuild=$env:GITHUB_RUN_NUMBER `
             -p:Version=0.2.0 `
-            -p:InformationalVersion="0.2.0+build.$env:GITHUB_RUN_NUMBER.$sha" `
+            -p:InformationalVersion=$version `
             -o publish/module
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item publish/brain/logos-brain.exe publish/module/logos-brain.exe
