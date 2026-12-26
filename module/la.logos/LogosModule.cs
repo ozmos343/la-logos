@@ -498,6 +498,32 @@ namespace CasuDeck.LaLogos
             _gestureRebuildPending = false;
         }
 
+        // capture suspend broadcast (contract v16):
+        // la.keys unregisters chords + hold hook with
+        // synthetic releases first, so a held take ends
+        // through the normal release edge before this
+        // arrives. record the state for status; esc is
+        // disarmed host-side by the suspend itself.
+        public void OnKeybindCaptureSuspendChanged(
+            bool suspended)
+        {
+            _captureSuspended = suspended;
+            if (suspended) _escArmed = false;
+            _host?.Log("la.logos: keybind capture " +
+                (suspended ? "suspended" : "resumed"));
+            if (!suspended) SyncEscArmed();
+        }
+
+        private void SyncEscArmed() =>
+            SetEscArmed(_edges != null && _edges.EscArmed);
+
+        private void SetEscArmed(bool armed)
+        {
+            if (_host == null || armed == _escArmed) return;
+            _escArmed = armed;
+            _host.SetHoldEscArmed(HoldEdges.Slug, armed);
+        }
+
         private void OnTick(object? sender, EventArgs e)
         {
             if (_drained) return;
