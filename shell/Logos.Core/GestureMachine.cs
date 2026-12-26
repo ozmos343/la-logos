@@ -19,6 +19,9 @@ public enum GestureAction
     ShowOverlay = 8,
     HideOverlay = 16,
     ToggleCaps = 32,   // the one deliberate caps flip
+    SendEnter = 64,    // after insertion lands: synthesize enter
+                       // (enter-ended take = end + send, oz
+                       // 2026-12-26)
 }
 
 public enum GestureState
@@ -100,6 +103,29 @@ public sealed class GestureMachine
             case GestureState.SwallowRelease:
                 State = GestureState.Idle;
                 return GestureAction.None;
+            default:
+                return GestureAction.None;
+        }
+    }
+
+    // enter while recording ends the take like a release
+    // and marks it send-after-insert. inert when idle:
+    // enter is only armed while recording (host seam,
+    // like conditional esc), so normal enter is untouched
+    // otherwise. a caps still physically down (hold take
+    // ended by enter) has its release swallowed.
+    public GestureAction EnterDown(long nowMs)
+    {
+        switch (State)
+        {
+            case GestureState.Pressed:
+            case GestureState.HoldRecording:
+                State = GestureState.SwallowRelease;
+                return Stop() | GestureAction.SendEnter;
+            case GestureState.TapPending:
+            case GestureState.ToggleRecording:
+                State = GestureState.Idle;
+                return Stop() | GestureAction.SendEnter;
             default:
                 return GestureAction.None;
         }

@@ -27,6 +27,14 @@ public sealed class HoldEdges
     public const string PressAction = "logos-hold";
     public const string ReleaseAction = "logos-hold-release";
     public const string EscAction = "logos-hold-esc";
+    // conditional enter, armed exactly while recording
+    // (same shape as esc): enter ends the take, text
+    // inserts, then enter is synthesized (end + send).
+    // host seam needed: SetHoldEnterArmed(slug, armed)
+    // beside SetHoldEscArmed -- not in contract 17, so
+    // dispatch is wired module-side and arming waits on
+    // the host (deck lane).
+    public const string EnterAction = "logos-hold-enter";
     // default bind seeded into [keys] on first activate
     // when the slug has no override yet; rebinding in the
     // palette changes the key, never this shape.
@@ -46,6 +54,10 @@ public sealed class HoldEdges
     // the foreground app; disarmed, esc is untouched.
     public bool EscArmed => _gestures.Recording;
 
+    // enter armed exactly while recording, never else:
+    // normal enter untouched when no take runs.
+    public bool EnterArmed => _gestures.Recording;
+
     // route one dispatched action. returns null when the
     // action is not a hold edge (caller handles its other
     // commands), else the gesture actions to execute.
@@ -59,6 +71,8 @@ public sealed class HoldEdges
                 return _gestures.CapsUp(nowMs);
             case EscAction:
                 return _gestures.EscDown(nowMs);
+            case EnterAction:
+                return _gestures.EnterDown(nowMs);
             default:
                 return null;
         }

@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -210,6 +211,15 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// chunked final decode (option, default off module-side):
+	// ?chunked=1 streams ndjson segment lines as each silence-
+	// bounded segment decodes, then a done line with the joined
+	// text. the module inserts segments in order as they land.
+	if r.URL.Query().Get("chunked") == "1" {
+		s.handleStopChunked(w, r, rec, audio, durationMS)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	result, err := s.asr.Transcribe(ctx, path)
@@ -253,6 +263,102 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		"cleanup_path": cleanupPath,
 		"decode_ms":    result.DecodeMS,
 	})
+}
+
+// handleStopChunked decodes silence-bounded segments in order,
+// streaming one ndjson line per segment (flushed) so the module can
+// insert as text lands instead of waiting out the whole decode.
+// non-final segment text carries its trailing space. the take record
+// is the joined text, same as the one-block path. a mid-stream asr
+// failure saves what decoded, names the error in a final line, and
+// never pretends the take completed.
+func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *recording, audio []byte, durationMS int64) {
+	samples := wavSamples16(audio)
+	segments := splitSegments(samples)
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	emit := func(v map[string]any) {
+		_ = enc.Encode(v)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
+	defer cancel()
+	glossary, version := s.store.Glossary()
+	var rawParts, cleanedParts []string
+	var totalDecodeMS int64
+	var decodeErr error
+	for i, seg := range segments {
+		segAudio := encodeWav16(samples[seg.start:seg.end])
+		f, err := os.CreateTemp(s.tmpDir, "segment-*.wav")
+		if err != nil {
+			decodeErr = err
+			break
+		}
+		_, _ = f.Write(segAudio)
+		_ = f.Close()
+		result, err := s.asr.Transcribe(ctx, f.Name())
+		os.Remove(f.Name())
+		if err != nil {
+			decodeErr = err
+			break
+		}
+		totalDecodeMS += result.DecodeMS
+		cleaned, _ := glossary.Clean(result.Text, "")
+		rawParts = append(rawParts, strings.TrimSpace(result.Text))
+		cleanedParts = append(cleanedParts, strings.TrimSpace(cleaned))
+		text := strings.TrimSpace(cleaned)
+		if text != "" && i < len(segments)-1 {
+			text += " "
+		}
+		emit(map[string]any{
+			"type": "segment", "index": i, "segments": len(segments),
+			"text": text, "raw_text": result.Text,
+			"decode_ms": result.DecodeMS,
+		})
+	}
+	rawText := strings.Join(nonEmpty(rawParts), " ")
+	cleanedText := strings.Join(nonEmpty(cleanedParts), " ")
+	cleanupPath := "chunked"
+	if decodeErr != nil {
+		cleanupPath = "asr-failed"
+	}
+	take, saveErr := s.store.SaveTake(store.Take{
+		StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
+		Mode: rec.mode, TargetApp: rec.targetApp,
+		RawText: rawText, CleanedText: cleanedText, CleanupPath: cleanupPath,
+		GlossaryVersion: version, DurationMS: durationMS, ASRDecodeMS: totalDecodeMS,
+	}, audio)
+	if saveErr != nil {
+		emit(map[string]any{"type": "error", "error": saveErr.Error()})
+		return
+	}
+	if decodeErr != nil {
+		emit(map[string]any{
+			"type": "error", "error": decodeErr.Error(),
+			"take_id": take.ID, "text": cleanedText,
+		})
+		return
+	}
+	emit(map[string]any{
+		"type": "done", "take_id": take.ID, "text": cleanedText,
+		"raw_text": rawText, "cleanup_path": cleanupPath,
+		"decode_ms": totalDecodeMS, "segments": len(segments),
+	})
+}
+
+func nonEmpty(parts []string) []string {
+	out := parts[:0]
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // saveEmptyTake records the empty take and answers the structured

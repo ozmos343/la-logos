@@ -41,6 +41,11 @@ namespace CasuDeck.LaLogos
                 && TryParseBool(overlay, out var enabled))
                 settings.OverlayEnabled = enabled;
 
+            if (TryGet(values, "chunked_decode",
+                    out var chunked)
+                && TryParseBool(chunked, out var chunkedOn))
+                settings.ChunkedDecode = chunkedOn;
+
             if (TryGet(values, "model_dir", out var modelDir))
                 settings.ModelDir = modelDir;
 

@@ -147,6 +147,18 @@ namespace CasuDeck.LaLogos
             new ModuleSettingsRowDescriptor
             {
                 Section = LogosSettings.Section,
+                Key = "chunked_decode",
+                Label = "chunked decode",
+                Group = "logos",
+                Kind = "bool",
+                Default = "false",
+                Help = "long takes decode in silence-" +
+                    "split segments that insert as they " +
+                    "land, instead of one block",
+            },
+            new ModuleSettingsRowDescriptor
+            {
+                Section = LogosSettings.Section,
                 Key = "model_dir",
                 Label = "model directory",
                 Group = "logos",
@@ -426,6 +438,8 @@ namespace CasuDeck.LaLogos
                 (_capturingTake ? ", capturing" : "") +
                 "\nmic: " + (_micOk ? "up" : "down") +
                 ", esc armed: " + (_escArmed ? "yes" : "no") +
+                ", enter armed: " +
+                ((_edges?.EnterArmed ?? false) ? "yes" : "no") +
                 ", capture suspended: " +
                 (_captureSuspended ? "yes" : "no") +
                 "\nbrain dependency: " +
@@ -781,7 +795,8 @@ namespace CasuDeck.LaLogos
                 _ = _brain.CancelAsync();
             }
             if (action.HasFlag(GestureAction.StopTake))
-                _ = StopTakeAsync();
+                _ = StopTakeAsync(
+                    action.HasFlag(GestureAction.SendEnter));
             SyncEscArmed();
             UpdateChip();
         }
@@ -831,7 +846,7 @@ namespace CasuDeck.LaLogos
             }
         }
 
-        private async Task StopTakeAsync()
+        private async Task StopTakeAsync(bool sendEnter)
         {
             _capturingTake = false;
             if (_take.TooShort)
@@ -874,7 +889,24 @@ namespace CasuDeck.LaLogos
                 _overlay.SetStatus("◐ transcribing");
                 _overlay.ShowOverlay();
             }
-            var result = await _brain.StopAsync(wav);
+            BrainClient.StopResult result;
+            var insertedAny = false;
+            string insertError = null;
+            if (_settings.ChunkedDecode)
+            {
+                result = await _brain.StopChunkedAsync(wav,
+                    async segment =>
+                    {
+                        if (_drained) return;
+                        var ins = await Inserter.InsertAsync(segment);
+                        if (ins.Ok) insertedAny = true;
+                        else insertError = ins.Error;
+                    });
+            }
+            else
+            {
+                result = await _brain.StopAsync(wav);
+            }
             _overlay?.Hide();
             UpdateChip();
             if (_drained)
@@ -911,6 +943,24 @@ namespace CasuDeck.LaLogos
                     error: true);
                 return;
             }
+            if (_settings.ChunkedDecode)
+            {
+                // segments already inserted in stream order;
+                // enter (if this take was enter-ended) fires
+                // only after the last segment landed.
+                if (insertError != null)
+                {
+                    Toast(
+                        "la.logos: insertion failed, text kept",
+                        insertError + " — text is in take " +
+                        result.TakeId + ": " + result.Text,
+                        error: true);
+                    return;
+                }
+                if (sendEnter && insertedAny)
+                    Native.SendEnter();
+                return;
+            }
             if (string.IsNullOrEmpty(result.Text)) return;
             var inserted =
                 await Inserter.InsertAsync(result.Text);
@@ -921,7 +971,10 @@ namespace CasuDeck.LaLogos
                     inserted.Error + " — text is in take " +
                     result.TakeId + ": " + result.Text,
                     error: true);
+                return;
             }
+            // enter-ended take: end + send.
+            if (sendEnter) Native.SendEnter();
         }
     }
 }

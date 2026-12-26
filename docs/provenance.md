@@ -30,3 +30,9 @@ current rule only; this file keeps the quotes and dates.
   settings window, ssh-grant install. the standalone shell code stays
   in tree as reference until the module proves out on device; its pure
   logic (`shell/Logos.Core`) is the module's logic.
+- 2026-12-26 ~04:21 cst, oz: chunked final decode as an option
+  ("can we try like having that as an option") after a 40s take's
+  ~4s decode void; enter ends transcription, inserts, then sends
+  an enter keystroke ("being able to press enter to end the
+  transcription would be useful", refined same minute: end + send
+  in a message box, chunked enter after last segment).

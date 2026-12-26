@@ -50,7 +50,11 @@ phone is later. phone dictation is a keyboard-replacement problem, a second prod
   check falls back to rules-only output if the model wanders too far from the raw.
 - take control: hold-to-talk by default, toggle also supported.
 - insertion shape: batch — process on release, insert once — with a live overlay preview
-  while talking. nothing touches the target app until release.
+  while talking. nothing touches the target app until release. chunked final decode is an
+  option (`[logos] chunked_decode`, default off, oz 2026-12-26): the take splits at silence
+  boundaries, segments decode in order and insert as each lands, instead of one block after
+  the full decode. parakeet offline decode does not stream tokens; silence seams are the
+  streaming shape. take record is the joined text either way.
 - retention: text + metadata kept forever, audio kept 7 days rolling with per-take pin to
   keep longer (oz, 2026-12-17 16:21 CST). all local.
 - glossary: seeded + manual + learns from corrections. corrections become proposed
@@ -83,7 +87,7 @@ three layers, same as research.md, with layer 3 as roadmap:
 
 1. capture + insertion (casu-deck module, `module/la.logos`)
    - caps lock gestures: hold = push-to-talk, tap = toggle, double-tap = caps,
-     esc cancels (gesture map below). caps edges arrive as la.keys hold-bind
+     esc cancels, enter ends + sends (gesture map below). caps edges arrive as la.keys hold-bind
      dispatches; deck binds (double-alt prompt, ctrl+alt+win semantic layer)
      untouched.
    - pre-roll buffer (~500ms) so the first word isn't clipped.

@@ -76,6 +76,39 @@ public class GestureTests
     }
 
     [Fact]
+    public void EnterEndsHoldTakeAndMarksSendEnter()
+    {
+        var m = new GestureMachine();
+        m.CapsDown(0);
+        m.Tick(400);
+        Assert.Equal(
+            GestureAction.StopTake | GestureAction.HideOverlay
+                | GestureAction.SendEnter,
+            m.EnterDown(2000));
+        // caps still physically down: release swallowed.
+        Assert.Equal(GestureState.SwallowRelease, m.State);
+        Assert.Equal(GestureAction.None, m.CapsUp(2100));
+        Assert.Equal(GestureState.Idle, m.State);
+    }
+
+    [Fact]
+    public void EnterEndsToggleTakeAndIsInertWhenIdle()
+    {
+        var m = new GestureMachine();
+        Assert.Equal(GestureAction.None, m.EnterDown(0));
+        m.CapsDown(0);
+        m.CapsUp(120);
+        m.Tick(500);
+        Assert.Equal(GestureState.ToggleRecording, m.State);
+        Assert.Equal(
+            GestureAction.StopTake | GestureAction.HideOverlay
+                | GestureAction.SendEnter,
+            m.EnterDown(3000));
+        Assert.Equal(GestureState.Idle, m.State);
+        Assert.False(m.Recording);
+    }
+
+    [Fact]
     public void AutoRepeatPressIsIgnored()
     {
         var m = new GestureMachine();
@@ -319,6 +352,22 @@ public class HoldEdgeTests
         Assert.False(edges.EscArmed);
         Assert.Equal(GestureAction.None,
             edges.Dispatch(HoldEdges.ReleaseAction, 400));
+    }
+
+    [Fact]
+    public void EnterArmedOnlyWhileRecording()
+    {
+        var edges = new HoldEdges(new GestureMachine());
+        Assert.False(edges.EnterArmed);
+        Assert.Equal(GestureAction.None,
+            edges.Dispatch(HoldEdges.EnterAction, 0));
+        edges.Dispatch(HoldEdges.PressAction, 0);
+        Assert.True(edges.EnterArmed);
+        var action = edges.Dispatch(HoldEdges.EnterAction, 900);
+        Assert.True(action.HasValue
+            && action.Value.HasFlag(GestureAction.StopTake)
+            && action.Value.HasFlag(GestureAction.SendEnter));
+        Assert.False(edges.EnterArmed);
     }
 
     [Fact]

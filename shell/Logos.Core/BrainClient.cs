@@ -97,6 +97,68 @@ public sealed class BrainClient
         }
     }
 
+    // chunked stop: brain streams ndjson segment lines;
+    // onSegment fires in order as each lands (insertion
+    // order is stream order), done line closes. segment
+    // text carries trailing space except the last.
+    public async Task<StopResult> StopChunkedAsync(
+        byte[] wav, Func<string, Task> onSegment)
+    {
+        try
+        {
+            using var content = new ByteArrayContent(wav);
+            content.Headers.ContentType =
+                new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            using var resp = await _http.PostAsync(
+                BaseUrl + "/commands/dictation.stop?chunked=1",
+                content, HttpCompletionOption.ResponseHeadersRead);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var body = await resp.Content.ReadAsStringAsync();
+                return new StopResult(false, "", "", "", 0,
+                    "brain answered " + (int)resp.StatusCode + ": " + body);
+            }
+            using var stream = await resp.Content.ReadAsStreamAsync();
+            using var reader = new System.IO.StreamReader(stream);
+            string line;
+            while ((line = await reader.ReadLineAsync()) != null)
+            {
+                if (line.Length == 0) continue;
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                var type = GetString(root, "type");
+                if (type == "segment")
+                {
+                    var text = GetString(root, "text");
+                    if (text.Length > 0) await onSegment(text);
+                }
+                else if (type == "done")
+                {
+                    return new StopResult(true,
+                        GetString(root, "text"),
+                        GetString(root, "raw_text"),
+                        GetString(root, "take_id"),
+                        root.TryGetProperty("decode_ms", out var ms)
+                            && ms.TryGetInt64(out var v) ? v : 0,
+                        "");
+                }
+                else if (type == "error")
+                {
+                    return new StopResult(false,
+                        GetString(root, "text"), "",
+                        GetString(root, "take_id"), 0,
+                        GetString(root, "error"));
+                }
+            }
+            return new StopResult(false, "", "", "", 0,
+                "chunked stream ended without done line");
+        }
+        catch (Exception ex)
+        {
+            return new StopResult(false, "", "", "", 0, ex.Message);
+        }
+    }
+
     public async Task CancelAsync()
     {
         try
@@ -138,6 +200,10 @@ public sealed class ShellSettings
     public string BrainUrl { get; set; } = "http://127.0.0.1:47841";
     public int MaxTakeSeconds { get; set; } = 300;
     public bool OverlayEnabled { get; set; } = true;
+    // chunked final decode (oz 2026-12-26): silence-split
+    // segments insert as they land. default off until oz
+    // eyeballs the seams.
+    public bool ChunkedDecode { get; set; } = false;
     public string ModelDir { get; set; } = "";   // passed to a spawned brain; empty = brain decides
     public string Python { get; set; } = "python";
 

@@ -17,6 +17,7 @@ internal static class Native
     public const ushort VK_CAPITAL = 0x14;
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_V = 0x56;
+    public const ushort VK_RETURN = 0x0D;
 
     // marks our own injected caps toggle. la.keys ignores
     // injected events, so the flip reaches windows and
@@ -116,6 +117,15 @@ internal static class Native
         // sees a gesture.
         return SendKey(VK_CAPITAL, up: false, CapsToggleMagic)
             && SendKey(VK_CAPITAL, up: true, CapsToggleMagic);
+    }
+
+    // enter-ended take: synthesized enter after insertion
+    // lands (end + send). injected, so la.keys ignores it
+    // and it never re-triggers conditional enter.
+    public static bool SendEnter()
+    {
+        return SendKey(VK_RETURN, up: false, CapsToggleMagic)
+            && SendKey(VK_RETURN, up: true, CapsToggleMagic);
     }
 
     [DllImport("user32.dll")]
