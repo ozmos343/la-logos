@@ -32,7 +32,7 @@ public sealed class BrainClient
     // Pipeline/Insert ride the brain's pipeline definition:
     // overlay-sink pipelines return Insert=false and the
     // module renders instead of inserting.
-    public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error, string ErrorCode = "", string Pipeline = "dictation", bool Insert = true);
+    public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error, string ErrorCode = "", string Pipeline = "dictation", bool Insert = true, string[] Segments = null, string ReplaceText = "");
 
     public async Task<Status> GetStatusAsync()
     {
@@ -86,13 +86,13 @@ public sealed class BrainClient
         }
     }
 
-    public async Task<StopResult> StopAsync(byte[] wav, string pipeline = "dictation")
+    public async Task<StopResult> StopAsync(byte[] wav, string pipeline = "dictation", bool finalReplace = false)
     {
         try
         {
             using var content = new ByteArrayContent(wav);
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".stop", content);
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".stop" + (finalReplace ? "?final_replace=1" : ""), content);
             var body = await resp.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
@@ -118,7 +118,9 @@ public sealed class BrainClient
                 "",
                 GetString(root, "pipeline") is { Length: > 0 } pl ? pl : pipeline,
                 !root.TryGetProperty("insert", out var ins)
-                    || ins.ValueKind != JsonValueKind.False);
+                    || ins.ValueKind != JsonValueKind.False,
+                GetStringArray(root, "segments"),
+                GetString(root, "replace_text"));
         }
         catch (Exception ex)
         {
@@ -221,6 +223,44 @@ public sealed class BrainClient
         }
     }
 
+    public sealed record FeedResult(bool Ok, string Partial, string[] Segments, string Text, string Error);
+
+    // streaming feed: new-audio wav chunk in, live partial
+    // + endpoint-closed formatted segments out.
+    public async Task<FeedResult> FeedAsync(byte[] wavChunk, string pipeline = "streaming")
+    {
+        try
+        {
+            using var content = new ByteArrayContent(wavChunk);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".feed", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (!resp.IsSuccessStatusCode)
+                return new FeedResult(false, "", Array.Empty<string>(), "",
+                    GetString(root, "error") is { Length: > 0 } e ? e : body);
+            return new FeedResult(true, GetString(root, "partial"),
+                GetStringArray(root, "segments"), GetString(root, "text"), "");
+        }
+        catch (Exception ex)
+        {
+            return new FeedResult(false, "", Array.Empty<string>(), "", ex.Message);
+        }
+    }
+
+    private static string[] GetStringArray(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var el)
+            || el.ValueKind != JsonValueKind.Array)
+            return Array.Empty<string>();
+        var list = new System.Collections.Generic.List<string>();
+        foreach (var item in el.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.String)
+                list.Add(item.GetString());
+        return list.ToArray();
+    }
+
     private static string GetString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String
             ? el.GetString()
@@ -236,6 +276,11 @@ public sealed class ShellSettings
     // segments insert as they land. default off until oz
     // eyeballs the seams.
     public bool ChunkedDecode { get; set; } = false;
+    // streaming final replace (oz 2026-12-26): after a
+    // streaming take, swap the streamed insertion for
+    // parakeet's full-take decode. default off: backspace
+    // replacement in a live document is opt-in.
+    public bool StreamingFinalReplace { get; set; } = false;
     public string ModelDir { get; set; } = "";   // passed to a spawned brain; empty = brain decides
     public string Python { get; set; } = "python";
 

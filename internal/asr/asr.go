@@ -61,6 +61,61 @@ func (f Fake) Transcribe(_ context.Context, _ string) (Result, error) {
 func (f Fake) Ready() (bool, string) { return true, "fake recognizer (scripted text)" }
 func (f Fake) Close() error          { return nil }
 
+// StreamResult is one streaming feed/flush: the live
+// partial for the open segment plus any segments endpoint
+// detection closed during this feed.
+type StreamResult struct {
+	Partial  string
+	Segments []string
+	DecodeMS int64
+}
+
+// StreamRecognizer is a true streaming recognizer: audio
+// feeds in chunks during the take, partials come back per
+// feed, segments close at silence. Reset starts a take.
+type StreamRecognizer interface {
+	Recognizer
+	StreamReset(ctx context.Context) error
+	StreamFeed(ctx context.Context, wavPath string) (StreamResult, error)
+	StreamFlush(ctx context.Context) (StreamResult, error)
+}
+
+// FakeStream is a scripted streaming recognizer for tests:
+// each feed returns the next scripted partial; flush closes
+// the last partial as a segment.
+type FakeStream struct {
+	Partials []string
+	feeds    int
+	last     string
+}
+
+func (f *FakeStream) Transcribe(_ context.Context, _ string) (Result, error) {
+	return Result{Text: f.last}, nil
+}
+func (f *FakeStream) Ready() (bool, string) {
+	return true, "fake streaming recognizer (scripted partials)"
+}
+func (f *FakeStream) Close() error { return nil }
+func (f *FakeStream) StreamReset(_ context.Context) error {
+	f.feeds, f.last = 0, ""
+	return nil
+}
+func (f *FakeStream) StreamFeed(_ context.Context, _ string) (StreamResult, error) {
+	if f.feeds < len(f.Partials) {
+		f.last = f.Partials[f.feeds]
+	}
+	f.feeds++
+	return StreamResult{Partial: f.last}, nil
+}
+func (f *FakeStream) StreamFlush(_ context.Context) (StreamResult, error) {
+	if f.last == "" {
+		return StreamResult{}, nil
+	}
+	seg := f.last
+	f.last = ""
+	return StreamResult{Segments: []string{seg}}, nil
+}
+
 // Unavailable is the recognizer when no worker is configured. Dictation
 // stops fail loudly with its reason instead of silently losing a take;
 // the shell keeps the audio and the take can be retried.
@@ -86,9 +141,11 @@ type workerRequest struct {
 }
 
 type workerResponse struct {
-	ID       int64  `json:"id"`
-	Text     string `json:"text,omitempty"`
-	DecodeMS int64  `json:"decode_ms,omitempty"`
+	ID       int64    `json:"id"`
+	Text     string   `json:"text,omitempty"`
+	Partial  string   `json:"partial,omitempty"`
+	Segments []string `json:"segments,omitempty"`
+	DecodeMS int64    `json:"decode_ms,omitempty"`
 	Ready    bool   `json:"ready,omitempty"`
 	LoadMS   int64  `json:"load_ms,omitempty"`
 	Error    string `json:"error,omitempty"`
@@ -224,6 +281,30 @@ func (w *Worker) Transcribe(ctx context.Context, wavPath string) (Result, error)
 		decodeMS = time.Since(start).Milliseconds()
 	}
 	return Result{Text: resp.Text, DecodeMS: decodeMS}, nil
+}
+
+// streaming ops: only the streaming worker implements
+// them; calling them on an offline worker fails loud with
+// the worker's unknown-op error.
+func (w *Worker) StreamReset(ctx context.Context) error {
+	_, err := w.call(ctx, workerRequest{Op: "stream_reset"})
+	return err
+}
+
+func (w *Worker) StreamFeed(ctx context.Context, wavPath string) (StreamResult, error) {
+	resp, err := w.call(ctx, workerRequest{Op: "stream_feed", Wav: wavPath})
+	if err != nil {
+		return StreamResult{}, err
+	}
+	return StreamResult{Partial: resp.Partial, Segments: resp.Segments, DecodeMS: resp.DecodeMS}, nil
+}
+
+func (w *Worker) StreamFlush(ctx context.Context) (StreamResult, error) {
+	resp, err := w.call(ctx, workerRequest{Op: "stream_flush"})
+	if err != nil {
+		return StreamResult{}, err
+	}
+	return StreamResult{Partial: resp.Partial, Segments: resp.Segments, DecodeMS: resp.DecodeMS}, nil
 }
 
 func (w *Worker) Ready() (bool, string) {

@@ -49,6 +49,11 @@ func CommandsFor(defs []pipeline.Definition) []Command {
 			Command{def.ID + ".cancel", "discard the current " + def.ID + " take (esc)", "POST", base + ".cancel"},
 			Command{def.ID + ".preview", "provisional " + def.ID + " output of the last <=12s window, nothing stored", "POST", base + ".preview"},
 		)
+		if def.Model == "zipformer-streaming" {
+			out = append(out, Command{def.ID + ".feed",
+				"feed a wav chunk to the streaming recognizer; returns live partial + closed formatted segments",
+				"POST", base + ".feed"})
+		}
 	}
 	return out
 }
@@ -76,6 +81,13 @@ type recording struct {
 	mode      string
 	targetApp string
 	pipeline  string
+	// streaming take accumulators: raw/cleaned segment
+	// parts inserted so far, per-stage parts for the
+	// take record.
+	rawParts     []string
+	cleanedParts []string
+	stageParts   map[string][]string
+	decodeMS     int64
 }
 
 func New(st *store.Store, rec asr.Recognizer, tmpDir string) (*Server, error) {
@@ -211,6 +223,8 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		s.handleCancel(w, r, def)
 	case "preview":
 		s.handlePreview(w, r, def)
+	case "feed":
+		s.handleFeed(w, r, def)
 	default:
 		writeError(w, http.StatusNotFound, fmt.Errorf("unknown command %q", command))
 	}
@@ -245,9 +259,19 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, def pipelin
 		writeError(w, http.StatusServiceUnavailable, fmt.Errorf("pipeline %q unavailable: %s", def.ID, def.Reason))
 		return
 	}
-	if _, err := s.recognizerFor(def); err != nil {
+	recog, err := s.recognizerFor(def)
+	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err)
 		return
+	}
+	if sr, ok := recog.(asr.StreamRecognizer); ok {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		err := sr.StreamReset(ctx)
+		cancel()
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -325,6 +349,11 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, def pipeline
 	// structured empty_take instead; module says it in plain language.
 	if wavSamples(audio) < asr.MinSamples {
 		s.saveEmptyTake(w, rec, audio, durationMS)
+		return
+	}
+
+	if def.Model == "zipformer-streaming" {
+		s.handleStopStreaming(w, r, rec, def, path, audio, durationMS)
 		return
 	}
 
@@ -533,6 +562,185 @@ func (s *Server) saveEmptyTake(w http.ResponseWriter, rec *recording, audio []by
 	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 		"error": "empty_take", "code": "empty_take", "take_id": take.ID,
 	})
+}
+
+// formatSegments runs raw streaming segments through the
+// pipeline stages and accumulates them on the recording.
+// returns formatted segment texts (trailing space each:
+// more speech follows).
+func (s *Server) formatSegments(rec *recording, def pipeline.Definition, rawSegments []string) ([]string, error) {
+	glossary, _ := s.store.Glossary()
+	out := []string{}
+	if rec.stageParts == nil {
+		rec.stageParts = map[string][]string{}
+	}
+	for _, raw := range rawSegments {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		run, err := s.pipelines.Run(def.ID, raw, "", glossary)
+		if err != nil {
+			return nil, err
+		}
+		for _, st := range run.Stages {
+			rec.stageParts[st.Stage] = append(rec.stageParts[st.Stage], strings.TrimSpace(st.Text))
+		}
+		rec.rawParts = append(rec.rawParts, raw)
+		cleaned := strings.TrimSpace(run.Text)
+		rec.cleanedParts = append(rec.cleanedParts, cleaned)
+		if cleaned != "" {
+			out = append(out, cleaned+" ")
+		}
+	}
+	return out, nil
+}
+
+// handleFeed is the streaming pipeline's live edge: a wav
+// chunk of new audio in, live partial (formatted through
+// the stages, overlay only) plus any endpoint-closed
+// formatted segments out. the module inserts segments as
+// they land; nothing here is stored until stop.
+func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request, def pipeline.Definition) {
+	s.mu.Lock()
+	rec := s.recording
+	s.mu.Unlock()
+	if rec == nil || rec.pipeline != def.ID {
+		writeError(w, http.StatusConflict, fmt.Errorf("no %s take is recording; send %s.start first", def.ID, def.ID))
+		return
+	}
+	recog, err := s.recognizerFor(def)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	sr, ok := recog.(asr.StreamRecognizer)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("pipeline %q model %q is not a streaming recognizer", def.ID, def.Model))
+		return
+	}
+	path, _, _, err := s.readWavBody(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	defer os.Remove(path)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	res, err := sr.StreamFeed(ctx, path)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	rec.decodeMS += res.DecodeMS
+	segments, err := s.formatSegments(rec, def, res.Segments)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	partial := ""
+	if strings.TrimSpace(res.Partial) != "" {
+		glossary, _ := s.store.Glossary()
+		run, err := s.pipelines.Run(def.ID, res.Partial, "", glossary)
+		if err == nil {
+			partial = strings.TrimSpace(run.Text)
+		}
+	}
+	joined := strings.Join(nonEmpty(append(
+		append([]string{}, rec.cleanedParts...), partial)), " ")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pipeline": def.ID, "sink": def.Sink, "insert": def.Insert,
+		"partial": partial, "segments": segments,
+		"text": joined, "provisional": true,
+		"decode_ms": res.DecodeMS,
+	})
+}
+
+// handleStopStreaming closes a streaming take: flush the
+// recognizer tail, format the final segment, save the take
+// (joined segments), return final segment for insertion.
+// ?final_replace=1 additionally runs parakeet dictation
+// over the full wav and returns replace_text: the module
+// may swap the streamed insertion for the accurate one.
+func (s *Server) handleStopStreaming(w http.ResponseWriter, r *http.Request, rec *recording, def pipeline.Definition, path string, audio []byte, durationMS int64) {
+	recog, err := s.recognizerFor(def)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	sr, ok := recog.(asr.StreamRecognizer)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("pipeline %q model %q is not a streaming recognizer", def.ID, def.Model))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	res, err := sr.StreamFlush(ctx)
+	if err != nil {
+		take, saveErr := s.store.SaveTake(store.Take{
+			StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
+			Mode: rec.mode, TargetApp: rec.targetApp, PipelineID: def.ID,
+			CleanupPath: "asr-failed", DurationMS: durationMS,
+		}, audio)
+		if saveErr != nil {
+			writeError(w, http.StatusInternalServerError, saveErr)
+			return
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error": err.Error(), "take_id": take.ID,
+		})
+		return
+	}
+	rec.decodeMS += res.DecodeMS
+	segments, err := s.formatSegments(rec, def, res.Segments)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	// final segment carries no trailing space requirement;
+	// keep the space shape uniform for the inserter.
+	rawText := strings.Join(nonEmpty(rec.rawParts), " ")
+	cleanedText := strings.Join(nonEmpty(rec.cleanedParts), " ")
+	var takeStages []store.StageOutput
+	for _, name := range def.Stages {
+		takeStages = append(takeStages, store.StageOutput{
+			Stage: name, Text: strings.Join(nonEmpty(rec.stageParts[name]), " "),
+		})
+	}
+	_, version := s.store.Glossary()
+	take, err := s.store.SaveTake(store.Take{
+		StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
+		Mode: rec.mode, TargetApp: rec.targetApp, PipelineID: def.ID,
+		StageOutputs: takeStages,
+		RawText:      rawText, CleanedText: cleanedText,
+		CleanupPath: "streaming", GlossaryVersion: version,
+		DurationMS: durationMS, ASRDecodeMS: rec.decodeMS,
+	}, audio)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := map[string]any{
+		"take_id": take.ID, "pipeline": def.ID,
+		"sink": def.Sink, "insert": def.Insert,
+		"stages": takeStages, "segments": segments,
+		"text": cleanedText, "raw_text": rawText,
+		"cleanup_path": "streaming", "decode_ms": rec.decodeMS,
+	}
+	if r.URL.Query().Get("final_replace") == "1" {
+		if dictDef, err := s.pipelines.Get("dictation"); err == nil {
+			if parakeet, err := s.recognizerFor(dictDef); err == nil {
+				if result, err := parakeet.Transcribe(ctx, path); err == nil {
+					glossary, _ := s.store.Glossary()
+					if run, err := s.pipelines.Run("dictation", result.Text, "", glossary); err == nil {
+						out["replace_text"] = strings.TrimSpace(run.Text)
+						out["replace_raw_text"] = result.Text
+					}
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handlePreview decodes the shell's last-<=12s window for the overlay.

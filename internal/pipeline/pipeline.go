@@ -308,6 +308,15 @@ func DefaultRegistry() *Registry {
 			Available:   true,
 		},
 		{
+			ID:          "streaming",
+			Description: "tokens stream live to the overlay, formatted segments insert at silence boundaries",
+			Model:       "zipformer-streaming",
+			Stages:      []string{StageCleanup, StageGlossary, StageLowercase, StageDivergence},
+			Sink:        SinkInsert,
+			Available:   false,
+			Reason:      "streaming model dir not set: set [logos] streaming_model_dir (bench passed, eval/streaming-report.md)",
+		},
+		{
 			ID:          "phoneme",
 			Description: "live ipa phoneme stream in the overlay, nothing inserted (toy)",
 			Model:       "zipa",

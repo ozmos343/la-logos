@@ -31,6 +31,9 @@ func main() {
 	fakeText := flag.String("fake-asr", "", "scripted transcript for every take; for trying the shell without a model")
 	phonemeDir := flag.String("phoneme-model-dir", "", "zipa phoneme model dir (model.int8.onnx + tokens.txt); empty = phoneme pipelines unavailable")
 	phonemeThreads := flag.Int("phoneme-threads", 2, "zipa inference threads (bench eval/phoneme-report.md: start 2)")
+	streamingDir := flag.String("streaming-model-dir", "", "streaming zipformer model dir (encoder/decoder/joiner chunk-16-left-128 int8 + tokens.txt); empty = streaming pipeline unavailable")
+	streamingThreads := flag.Int("streaming-threads", 1, "streaming zipformer threads (bench eval/streaming-report.md: 1 measured)")
+	fakeStream := flag.Bool("fake-streaming", false, "scripted streaming partials; for trying the streaming pipeline without a model")
 	flag.Parse()
 
 	host, _, err := net.SplitHostPort(*addr)
@@ -94,6 +97,14 @@ func main() {
 			defer zipa.Close()
 			srv.RegisterModel("zipa", zipa)
 			log.Printf("phoneme model registered (zipa, %s)", *phonemeDir)
+		}
+	}
+
+	if *streamingDir != "" || *fakeStream {
+		if sw := buildStreamingRecognizer(*streamingDir, py, *streamingThreads, dir, *fakeStream); sw != nil {
+			defer sw.Close()
+			srv.RegisterModel("zipformer-streaming", sw)
+			log.Printf("streaming model registered (zipformer-streaming, %s)", *streamingDir)
 		}
 	}
 
@@ -164,6 +175,33 @@ func buildZipaRecognizer(modelDir, python string, threads int, dataDir string) a
 		"--model-dir", modelDir, "--threads", fmt.Sprint(threads))
 	if err != nil {
 		log.Printf("zipa worker failed to start: %v", err)
+		return nil
+	}
+	return w
+}
+
+// buildStreamingRecognizer starts the resident streaming
+// zipformer worker. failure is loud in the log and leaves
+// the streaming pipeline unavailable; dictation never
+// depends on it.
+func buildStreamingRecognizer(modelDir, python string, threads int, dataDir string, fake bool) asr.Recognizer {
+	if fake {
+		return &asr.FakeStream{Partials: []string{
+			"HELLO STREAMING", "HELLO STREAMING WORLD",
+		}}
+	}
+	script, searched, err := resolveWorkerScriptNamed(
+		"streaming_worker.py", asr.EmbeddedStreamingWorker, "", dataDir)
+	if err != nil {
+		log.Printf("streaming worker script: %v (searched %s)", err, strings.Join(searched, ", "))
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	w, err := asr.StartWorker(ctx, python, script,
+		"--model-dir", modelDir, "--threads", fmt.Sprint(threads))
+	if err != nil {
+		log.Printf("streaming worker failed to start: %v", err)
 		return nil
 	}
 	return w

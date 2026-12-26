@@ -16,14 +16,14 @@ func TestPipelineEndpoints(t *testing.T) {
 		t.Fatalf("pipelines: %d", code)
 	}
 	pipes := out["pipelines"].([]any)
-	if len(pipes) != 3 {
+	if len(pipes) != 4 {
 		t.Fatalf("pipelines = %v", pipes)
 	}
 	dict := pipes[0].(map[string]any)
 	if dict["id"] != "dictation" || dict["insert"] != true || dict["available"] != true {
 		t.Fatalf("dictation def: %v", dict)
 	}
-	phon := pipes[1].(map[string]any)
+	phon := pipes[2].(map[string]any)
 	if phon["id"] != "phoneme" || phon["insert"] != false || phon["sink"] != "overlay" {
 		t.Fatalf("phoneme def: %v", phon)
 	}
@@ -32,8 +32,8 @@ func TestPipelineEndpoints(t *testing.T) {
 		t.Fatalf("processors: %v", out)
 	}
 	_, out = do(t, h, "GET", "/commands", nil)
-	// 3 pipelines x start/stop/cancel/preview
-	if len(out["commands"].([]any)) != 12 {
+	// 4 pipelines x start/stop/cancel/preview + streaming.feed
+	if len(out["commands"].([]any)) != 17 {
 		t.Fatalf("commands: %v", out["commands"])
 	}
 }
@@ -103,5 +103,59 @@ func TestDictationTakeCarriesStages(t *testing.T) {
 	take := out["takes"].([]any)[0].(map[string]any)
 	if take["pipeline_id"] != "dictation" || len(take["stage_outputs"].([]any)) != 4 {
 		t.Fatalf("take: %v", take)
+	}
+}
+
+// streaming: feed returns formatted partial live, stop
+// flushes final segment, take carries pipeline + stages,
+// final_replace runs parakeet over the full wav.
+func TestStreamingPipelineFeedStopReplace(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, asr.Fake{Text: "Accurate Final Text"}, filepath.Join(dir, "tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.RegisterModel("zipformer-streaming", &asr.FakeStream{
+		Partials: []string{"HELLO STREAMING", "HELLO STREAMING WORLD"},
+	})
+	h := srv.Handler()
+
+	if code, out := do(t, h, "POST", "/commands/streaming.feed", wav16k(1)); code != http.StatusConflict {
+		t.Fatalf("feed before start: %d %v, want 409", code, out)
+	}
+	if code, out := do(t, h, "POST", "/commands/streaming.start", nil); code != 200 || out["insert"] != true {
+		t.Fatalf("streaming start: %d %v", code, out)
+	}
+	code, out := do(t, h, "POST", "/commands/streaming.feed", wav16k(1))
+	if code != 200 || out["partial"] != "hello streaming" {
+		t.Fatalf("feed partial formatted lowercase: %d %v", code, out)
+	}
+	code, out = do(t, h, "POST", "/commands/streaming.feed", wav16k(1))
+	if code != 200 || out["partial"] != "hello streaming world" {
+		t.Fatalf("feed 2: %d %v", code, out)
+	}
+	code, out = do(t, h, "POST", "/commands/streaming.stop?final_replace=1", wav16k(2))
+	if code != 200 || out["text"] != "hello streaming world" ||
+		out["cleanup_path"] != "streaming" ||
+		out["replace_text"] != "accurate final text" {
+		t.Fatalf("streaming stop: %d %v", code, out)
+	}
+	segs := out["segments"].([]any)
+	if len(segs) != 1 || segs[0] != "hello streaming world " {
+		t.Fatalf("final segment: %v", segs)
+	}
+	_, out = do(t, h, "GET", "/takes", nil)
+	take := out["takes"].([]any)[0].(map[string]any)
+	if take["pipeline_id"] != "streaming" || len(take["stage_outputs"].([]any)) != 4 {
+		t.Fatalf("streaming take record: %v", take)
+	}
+	// feed on a non-streaming pipeline fails loud
+	do(t, h, "POST", "/commands/dictation.start", nil)
+	if code, _ := do(t, h, "POST", "/commands/dictation.feed", wav16k(1)); code != http.StatusBadRequest {
+		t.Fatalf("dictation feed: %d, want 400", code)
 	}
 }

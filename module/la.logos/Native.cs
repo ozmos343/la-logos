@@ -18,6 +18,7 @@ internal static class Native
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_V = 0x56;
     public const ushort VK_RETURN = 0x0D;
+    public const ushort VK_BACK = 0x08;
 
     // marks our own injected caps toggle. la.keys ignores
     // injected events, so the flip reaches windows and
@@ -126,6 +127,18 @@ internal static class Native
     {
         return SendKey(VK_RETURN, up: false, CapsToggleMagic)
             && SendKey(VK_RETURN, up: true, CapsToggleMagic);
+    }
+
+    // streaming final replace: delete the streamed
+    // insertion span before inserting parakeet's text.
+    // injected, la.keys ignores.
+    public static bool SendBackspaces(int count)
+    {
+        for (var i = 0; i < count; i++)
+            if (!SendKey(VK_BACK, up: false, CapsToggleMagic)
+                || !SendKey(VK_BACK, up: true, CapsToggleMagic))
+                return false;
+        return true;
     }
 
     [DllImport("user32.dll")]

@@ -134,6 +134,19 @@ public sealed class TakeBuffer
         }
     }
 
+    // delta wav since a sample cursor, for streaming
+    // feed: new audio only, cursor advances to count.
+    public byte[] DeltaWav(int fromSample, out int newCursor)
+    {
+        lock (_lock)
+        {
+            newCursor = _samples.Count;
+            var from = Math.Clamp(fromSample, 0, _samples.Count);
+            return WavEncoder.Encode(
+                _samples.GetRange(from, _samples.Count - from));
+        }
+    }
+
     // peak level 0..1 over the most recent chunk, for the meter.
     public static double Peak(ReadOnlySpan<short> samples)
     {

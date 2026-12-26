@@ -55,6 +55,18 @@ whichever pipeline the bind names.
 - dictation (default, built): parakeet → cleanup (glossary/rules,
   divergence check, deterministic lowercase) → overlay preview +
   insert at cursor on release.
+- streaming (built 2026-12-26, bench passed
+  `eval/streaming-report.md`): streaming zipformer transducer →
+  cleanup/glossary/lowercase → overlay partials live, formatted
+  segments insert at endpoint (silence) boundaries as they close.
+  keybind `logos.streaming`, model dir `[logos]
+  streaming_model_dir`. trade named: ~18% word divergence from
+  parakeet, uppercase/no-punctuation raw, numbers spelled out;
+  formatting stages run per segment with partial context.
+  `[logos] streaming_final_replace` (default off): on release,
+  swap the streamed insertion span for parakeet's full-take
+  decode. audio feeds in delta chunks during the take
+  (`streaming.feed`); dictation pipeline unchanged.
 - phoneme toy (first alternate, proves the model): phoneme recognizer →
   ipa → overlay only, nothing inserted anywhere. live phoneme stream
   as oz speaks, bacalima-shaped but realtime. pure toy; model choice

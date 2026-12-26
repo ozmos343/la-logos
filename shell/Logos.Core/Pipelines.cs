@@ -41,6 +41,13 @@ public static class Pipelines
             "(hold bind; palette use is toggle)",
             "dictation dictate hold caps record mic",
             Insert: true),
+        new("streaming", "logos.streaming",
+            "hold for streaming dictation",
+            "tokens stream live to the overlay, " +
+            "formatted segments insert at silence " +
+            "boundaries (hold bind)",
+            "streaming live dictation tokens zipformer",
+            Insert: true),
         new("phoneme", "logos.phoneme",
             "hold for phonemes",
             "live ipa phoneme stream in the overlay, " +

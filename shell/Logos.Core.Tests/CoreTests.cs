@@ -436,6 +436,8 @@ public class BrainDependencyTests
                 "-threads", "4",
                 "-phoneme-model-dir",
                 "{ini:logos.phoneme_model_dir=}",
+                "-streaming-model-dir",
+                "{ini:logos.streaming_model_dir=}",
             },
             BrainDependency.Args);
     }
@@ -487,6 +489,11 @@ public class PipelineTests
         foreach (var p in Pipelines.All)
             Assert.StartsWith("logos.", p.CommandId);
         Assert.Contains("logos.phoneme", HoldEdges.CommandIds);
+        Assert.Contains("logos.streaming", HoldEdges.CommandIds);
+        var st = Pipelines.Get("streaming");
+        Assert.Equal("logos.streaming", st.CommandId);
+        Assert.Equal("logos-streaming", st.PressAction);
+        Assert.True(st.Insert);
         Assert.Contains("logos.ipa-words", HoldEdges.CommandIds);
     }
 }

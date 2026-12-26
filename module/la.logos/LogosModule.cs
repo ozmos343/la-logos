@@ -190,6 +190,33 @@ namespace CasuDeck.LaLogos
             new ModuleSettingsRowDescriptor
             {
                 Section = LogosSettings.Section,
+                Key = "streaming_model_dir",
+                Label = "streaming model directory",
+                Group = "logos",
+                Kind = "text",
+                Default = "",
+                Help = "streaming zipformer model " +
+                    "directory (encoder/decoder/joiner " +
+                    "chunk-16-left-128 int8 + tokens.txt) " +
+                    "for the streaming pipeline; empty " +
+                    "means unavailable; applies on brain " +
+                    "restart",
+            },
+            new ModuleSettingsRowDescriptor
+            {
+                Section = LogosSettings.Section,
+                Key = "streaming_final_replace",
+                Label = "streaming final replace",
+                Group = "logos",
+                Kind = "bool",
+                Default = "false",
+                Help = "after a streaming take, swap " +
+                    "the streamed text for parakeet's " +
+                    "full-take decode",
+            },
+            new ModuleSettingsRowDescriptor
+            {
+                Section = LogosSettings.Section,
                 Key = "python",
                 Label = "python",
                 Group = "logos",
@@ -250,6 +277,11 @@ namespace CasuDeck.LaLogos
         private string _takePipeline =
             Pipelines.DefaultId;
         private string _previewHeld = "";
+        private int _feedCursor;
+        private int _streamInsertedChars;
+        private bool _streamInsertedAny;
+        private bool _feeding;
+        private int _previewTicks;
         private double _peak;
         private DateTime _takeStartedUtc;
 
@@ -365,8 +397,11 @@ namespace CasuDeck.LaLogos
                 OnTick, _dispatcher);
             _tickTimer.Start();
 
+            // 500ms: streaming feed cadence. offline
+            // preview throttles itself to every 4th tick
+            // (2s, measured cadence) in PreviewAsync.
             _previewTimer = new DispatcherTimer(
-                TimeSpan.FromSeconds(2),
+                TimeSpan.FromMilliseconds(500),
                 DispatcherPriority.Normal,
                 (s, e) => { _ = PreviewAsync(); },
                 _dispatcher);
@@ -852,6 +887,9 @@ namespace CasuDeck.LaLogos
             _takePipeline = _edges?.CurrentPipeline
                 ?? Pipelines.DefaultId;
             _take.Begin(_preRoll.Snapshot());
+            _feedCursor = 0;
+            _streamInsertedChars = 0;
+            _streamInsertedAny = false;
             _capturingTake = true;
             _takeStartedUtc = DateTime.UtcNow;
             var target = Native.ForegroundApp();
@@ -878,12 +916,22 @@ namespace CasuDeck.LaLogos
 
         private async Task PreviewAsync()
         {
-            if (!_capturingTake || _overlay == null
-                || !_overlay.IsVisible || _drained
+            if (!_capturingTake || _drained
                 || _take.TooShort)
                 return;
             if (_startTask != null
                 && !(await _startTask).Ok)
+                return;
+            if (_takePipeline == "streaming")
+            {
+                await FeedStreamingAsync();
+                return;
+            }
+            // offline preview: 2s cadence (every 4th
+            // 500ms tick), overlay must be visible.
+            if (++_previewTicks % 4 != 0
+                || _overlay == null
+                || !_overlay.IsVisible)
                 return;
             var text = await _brain.PreviewAsync(
                 _take.WindowWav(12), _takePipeline);
@@ -896,6 +944,49 @@ namespace CasuDeck.LaLogos
                 _previewHeld = PreviewText.Resolve(
                     _previewHeld, text);
                 _overlay.SetPreview(_previewHeld);
+            }
+        }
+
+        // streaming live edge: feed new audio since the
+        // last cursor, insert endpoint-closed segments as
+        // they land, overlay shows joined text + partial.
+        private async Task FeedStreamingAsync()
+        {
+            if (_feeding) return;
+            _feeding = true;
+            try
+            {
+                var wav = _take.DeltaWav(
+                    _feedCursor, out var cursor);
+                if (cursor == _feedCursor) return;
+                _feedCursor = cursor;
+                var feed = await _brain.FeedAsync(
+                    wav, _takePipeline);
+                if (!feed.Ok || _drained) return;
+                foreach (var segment in feed.Segments)
+                {
+                    if (segment.Length == 0) continue;
+                    var ins = await Inserter.InsertAsync(
+                        segment);
+                    if (ins.Ok)
+                    {
+                        _streamInsertedAny = true;
+                        _streamInsertedChars +=
+                            segment.Length;
+                    }
+                }
+                if (_overlay != null
+                    && _settings.OverlayEnabled
+                    && _capturingTake)
+                {
+                    _previewHeld = PreviewText.Resolve(
+                        _previewHeld, feed.Text);
+                    _overlay.SetPreview(_previewHeld);
+                }
+            }
+            finally
+            {
+                _feeding = false;
             }
         }
 
@@ -969,6 +1060,58 @@ namespace CasuDeck.LaLogos
                 _overlay.ShowOverlay();
             }
             var pipeline = Pipelines.Get(_takePipeline);
+            if (_takePipeline == "streaming")
+            {
+                // feed the tail delta first so no audio
+                // between last feed and release is lost,
+                // then stop flushes the final segment.
+                await FeedStreamingAsync();
+                var sresult = await _brain.StopAsync(wav,
+                    _takePipeline,
+                    _settings.StreamingFinalReplace);
+                _overlay?.Hide();
+                UpdateChip();
+                if (_drained) return;
+                if (!sresult.Ok)
+                {
+                    Toast(
+                        "la.logos: transcription failed, " +
+                        "audio kept",
+                        sresult.Error + " — take " +
+                        sresult.TakeId +
+                        " kept in the brain.",
+                        error: true);
+                    return;
+                }
+                foreach (var segment in
+                    sresult.Segments
+                    ?? Array.Empty<string>())
+                {
+                    if (segment.Length == 0) continue;
+                    var ins = await Inserter.InsertAsync(
+                        segment);
+                    if (ins.Ok)
+                    {
+                        _streamInsertedAny = true;
+                        _streamInsertedChars +=
+                            segment.Length;
+                    }
+                }
+                if (_settings.StreamingFinalReplace
+                    && sresult.ReplaceText.Length > 0
+                    && _streamInsertedAny)
+                {
+                    // swap streamed span for parakeet's
+                    // full-take decode.
+                    if (Native.SendBackspaces(
+                        _streamInsertedChars))
+                        await Inserter.InsertAsync(
+                            sresult.ReplaceText);
+                }
+                if (sendEnter && _streamInsertedAny)
+                    Native.SendEnter();
+                return;
+            }
             BrainClient.StopResult result;
             var insertedAny = false;
             string insertError = null;

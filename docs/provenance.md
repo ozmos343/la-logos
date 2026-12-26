@@ -36,6 +36,15 @@ current rule only; this file keeps the quotes and dates.
   an enter keystroke ("being able to press enter to end the
   transcription would be useful", refined same minute: end + send
   in a message box, chunked enter after last segment).
+- 2026-12-26 ~05:15–05:17 cst, oz, streaming mode: word-at-a-time
+  musing ("could we just have it transcribe one word at a time?...
+  that would be absurd or would it?"), then "i wish there was some
+  way to get it to output like have the transcription model stream
+  its outputs", formatted properly as it decodes. tacitus framing:
+  streaming transducer pipeline, raw tokens to overlay live,
+  formatted insertion on segment boundaries, final replace
+  optional. oz go ~05:17 cst: "yeah, let's try building that as a
+  mode."
 - 2026-12-26 ~04:22–04:25 cst, oz, pipeline model: phoneme toy
   first ("similar thing to what bacca lima does, but make it real
   time... transcribe phonemes live as i speak them", "just a pure

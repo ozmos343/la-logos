@@ -21,3 +21,10 @@ var EmbeddedWorker []byte
 //
 //go:embed zipa_worker.py
 var EmbeddedZipaWorker []byte
+
+// EmbeddedStreamingWorker is the streaming zipformer
+// worker script, same extraction story. Keep
+// byte-identical with asr/streaming_worker.py.
+//
+//go:embed streaming_worker.py
+var EmbeddedStreamingWorker []byte

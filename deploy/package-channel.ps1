@@ -30,7 +30,8 @@ if (Test-Path (Join-Path $ModuleDir 'CasuDeck.Contracts.dll')) {
 $dep = $manifest.dependencies[0]
 $expectedArgs = @('-model-dir', '{ini:logos.model_dir=}',
   '-python', '{ini:logos.python=python}', '-threads', '4',
-  '-phoneme-model-dir', '{ini:logos.phoneme_model_dir=}')
+  '-phoneme-model-dir', '{ini:logos.phoneme_model_dir=}',
+  '-streaming-model-dir', '{ini:logos.streaming_model_dir=}')
 if ($dep.id -ne 'brain' -or
     $dep.executable -ne 'logos-brain.exe' -or
     $dep.health_url -ne 'http://127.0.0.1:47841/status' -or

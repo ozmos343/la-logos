@@ -138,5 +138,7 @@ public static class BrainDependency
         "-threads", "4",
         "-phoneme-model-dir",
         "{ini:logos.phoneme_model_dir=}",
+        "-streaming-model-dir",
+        "{ini:logos.streaming_model_dir=}",
     };
 }

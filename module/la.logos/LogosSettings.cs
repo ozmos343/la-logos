@@ -46,6 +46,11 @@ namespace CasuDeck.LaLogos
                 && TryParseBool(chunked, out var chunkedOn))
                 settings.ChunkedDecode = chunkedOn;
 
+            if (TryGet(values, "streaming_final_replace",
+                    out var replace)
+                && TryParseBool(replace, out var replaceOn))
+                settings.StreamingFinalReplace = replaceOn;
+
             if (TryGet(values, "model_dir", out var modelDir))
                 settings.ModelDir = modelDir;
 
