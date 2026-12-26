@@ -60,22 +60,25 @@ usage limit.
 
 ## run it
 
-the module declares the brain as a dependency in its manifest:
-host starts it on module load, restarts it if it goes down while the
-module runs, kills it on unload. until host dependency supervision
-lands deck-side, the module attach-or-spawns the brain itself —
-attach if `http://127.0.0.1:47841` answers, spawn `logos-brain.exe`
-beside the module if not, kill only a brain it spawned. settings
+the module declares the brain as a dependency (deck contract 16):
+the host starts it before the module activates, restarts it on crash
+while the module runs, and kills it on unload. the module never
+spawns or kills it. caps edges arrive as a la.keys hold bind
+(`hold-capslock`, seeded into `[keys]` on first activate). settings
 (brain url, max take, overlay, model dir, python) are declared rows
-in deck options, section `logos`.
+in deck options, section `logos`; model dir and python reach the
+brain as ini arg placeholders at every restart. updates pull
+through the module channel: ci publishes the rolling
+`module-la.logos` release (channel manifest + artifact zip), and
+the deck merges it over the snapshot like every other module.
 
 ```
 dotnet publish module/la.logos -c Release
 ```
 
 publish emits `CasuDeck.LaLogos.dll` + `Logos.Core.dll` +
-`module.json` (hash-pinned manifest with the brain dependency
-declared). the module is a dll riding the deck host's runtime, like
+`module.json` (contract 16, brain dependency declared with its
+sha256). the module is a dll riding the deck host's runtime, like
 every other deck module; there is no standalone exe.
 
 ## run the brain alone

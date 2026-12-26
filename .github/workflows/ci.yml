@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -17,87 +20,91 @@ jobs:
       - name: brain tests
         run: go test ./... -count=1 -v
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
-      - name: shell core tests
-        run: dotnet test shell/Logos.Core.Tests/Logos.Core.Tests.csproj -c Release --logger "console;verbosity=normal"
-
-      - name: publish shell framework-dependent (small default)
-        run: >
-          dotnet publish shell/Logos.Shell/Logos.Shell.csproj -c Release
-          -r win-x64 --self-contained false
-          -p:PublishSingleFile=true
-          -o publish/framework-dependent
-
-      - name: publish shell self-contained single-file compressed (no runtime needed)
-        run: >
-          dotnet publish shell/Logos.Shell/Logos.Shell.csproj -c Release
-          -r win-x64 --self-contained true
-          -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
-          -o publish/self-contained
-
-      # casu-deck module: framework-dependent dll + Logos.Core
-      # beside it + generated module.json (contract 15,
-      # dependencies declares the brain sidecar). contracts
-      # reference is compile-only and must not appear here.
-      - name: publish casu-deck module
-        run: >
-          dotnet publish module/la.logos/CasuDeck.LaLogos.csproj -c Release
-          -o publish/module
-
-      - name: publish brain windows binary
-        run: go build -o publish/framework-dependent/logos-brain.exe ./cmd/logos-brain
+      # brain first: its sha256 is injected into the module
+      # compile and module.json from one computed hash
+      # (contract v16 code/manifest agreement).
+      - name: build brain windows binary
+        run: go build -o publish/brain/logos-brain.exe ./cmd/logos-brain
         env:
           GOOS: windows
           GOARCH: amd64
 
-      # brain beside the module dll, matching the manifest's
-      # declared sidecar command location
-      - name: place brain beside module
-        shell: pwsh
-        run: Copy-Item publish/framework-dependent/logos-brain.exe publish/module/logos-brain.exe
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
 
-      - name: publish sizes
+      - name: contracts drift gate
+        shell: pwsh
+        run: ./deploy/check-contracts-drift.ps1
+
+      - name: core tests
+        run: dotnet test shell/Logos.Core.Tests/Logos.Core.Tests.csproj -c Release --logger "console;verbosity=normal"
+
+      # casu-deck module (contract 16): dll + Logos.Core +
+      # brain sidecar + asr worker + module.json declaring
+      # the brain dependency. contracts reference is
+      # compile-only and must not ship (packaging asserts).
+      - name: publish casu-deck module
         shell: pwsh
         run: |
-          foreach ($shape in "framework-dependent", "self-contained") {
-            $files = Get-ChildItem "publish/$shape" -Recurse -File
-            $total = ($files | Measure-Object Length -Sum).Sum
-            $exe = Get-Item "publish/$shape/logos-shell.exe"
-            $line = "{0}: total {1:N2} mb, logos-shell.exe {2:N2} mb, {3} files" -f `
-              $shape, ($total / 1MB), ($exe.Length / 1MB), $files.Count
-            Write-Host $line
-            Add-Content $env:GITHUB_STEP_SUMMARY "- $line"
-            $files | ForEach-Object { Write-Host ("  {0} {1:N0} bytes" -f $_.Name, $_.Length) }
+          $brainSha = (Get-FileHash publish/brain/logos-brain.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          dotnet publish module/la.logos/CasuDeck.LaLogos.csproj -c Release `
+            -p:BrainSha256=$brainSha `
+            -p:ModuleBuild=$env:GITHUB_RUN_NUMBER `
+            -p:Version=0.2.0 `
+            -p:InformationalVersion="0.2.0+build.$env:GITHUB_RUN_NUMBER.$sha" `
+            -o publish/module
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item publish/brain/logos-brain.exe publish/module/logos-brain.exe
+          New-Item -ItemType Directory -Force publish/module/asr | Out-Null
+          Copy-Item asr/parakeet_worker.py publish/module/asr/parakeet_worker.py
+          Get-ChildItem publish/module -Recurse -File | ForEach-Object {
+            Write-Host ("  {0} {1:N0} bytes" -f $_.FullName, $_.Length)
           }
-          $moduleFiles = Get-ChildItem "publish/module" -Recurse -File
-          $moduleTotal = ($moduleFiles | Measure-Object Length -Sum).Sum
-          $moduleDll = Get-Item "publish/module/CasuDeck.LaLogos.dll"
-          $moduleLine = "module: total {0:N2} mb, CasuDeck.LaLogos.dll {1:N2} mb, {2} files" -f `
-            ($moduleTotal / 1MB), ($moduleDll.Length / 1MB), $moduleFiles.Count
-          Write-Host $moduleLine
-          Add-Content $env:GITHUB_STEP_SUMMARY "- $moduleLine"
-          $moduleFiles | ForEach-Object { Write-Host ("  {0} {1:N0} bytes" -f $_.Name, $_.Length) }
-          if (Test-Path "publish/module/CasuDeck.Contracts.dll") {
-            throw "contracts reference shipped in module artifact; it must stay compile-only"
-          }
-          $manifest = Get-Content "publish/module/module.json" -Raw | ConvertFrom-Json
-          if ($manifest.id -ne "la.logos" -or $manifest.contract_version -ne 15) {
-            throw "module.json id/contract_version wrong: $($manifest.id) / $($manifest.contract_version)"
-          }
-          Write-Host "module.json: id $($manifest.id), contract $($manifest.contract_version), dependencies $($manifest.dependencies.Count)"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: logos-shell-framework-dependent
-          path: publish/framework-dependent
-      - uses: actions/upload-artifact@v4
-        with:
-          name: logos-shell-self-contained
-          path: publish/self-contained
+      - name: package module channel
+        shell: pwsh
+        run: |
+          ./deploy/package-channel.ps1 `
+            -ModuleDir publish/module `
+            -OutDir publish/channel `
+            -Build $env:GITHUB_RUN_NUMBER `
+            -Sha $env:GITHUB_SHA.Substring(0, 7)
+          Get-Content publish/channel/module-la.logos.json
+
       - uses: actions/upload-artifact@v4
         with:
           name: logos-module
           path: publish/module
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logos-channel
+          path: publish/channel
+
+      # rolling channel release: the deck snapshot pointer
+      # (up.casuconsulto.click mirror + this github url)
+      # resolves here; mirror sync flips after verifying.
+      - name: publish module channel release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'module-la.logos'
+          $title = "casu-deck module la.logos build $env:GITHUB_RUN_NUMBER"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY `
+              --prerelease --title $title `
+              --notes 'la.logos module channel (contract 16). manifest: module-la.logos.json; artifact: casu-deck-module-la.logos.zip.'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber `
+            publish/channel/module-la.logos.json `
+            publish/channel/casu-deck-module-la.logos.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --title $title
+          gh release view $tag --repo $env:GITHUB_REPOSITORY `
+            --json url,assets `
+            --jq '.url, (.assets[] | "\(.name) \(.size) \(.digest)")'

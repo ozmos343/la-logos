@@ -7,6 +7,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -68,7 +69,27 @@ func main() {
 	}
 	ready, state := recognizer.Ready()
 	log.Printf("logos-brain on http://%s data=%s asr_ready=%v (%s)", *addr, dir, ready, state)
-	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
+	httpSrv := &http.Server{Addr: *addr, Handler: srv.Handler()}
+	// host-supervised dependency (casu-deck contract v16):
+	// the host sets CASU_DECK_MODULE_ID and closes our
+	// stdin pipe to ask for graceful shutdown at module
+	// drain; EOF here means stop, cleanly, inside the
+	// host's stop timeout instead of a tree kill. run
+	// standalone (no host env), stdin is the terminal and
+	// is never watched.
+	if os.Getenv("CASU_DECK_MODULE_ID") != "" {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			log.Printf("stdin eof: host asked for shutdown")
+			ctx, cancel := context.WithTimeout(
+				context.Background(), 2*time.Second)
+			defer cancel()
+			_ = httpSrv.Shutdown(ctx)
+		}()
+	}
+	if err := httpSrv.ListenAndServe(); err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
 }
 
 func buildRecognizer(fakeText, modelDir, worker, python string, threads int) asr.Recognizer {

@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -13,37 +11,32 @@ using Logos.Core;
 namespace CasuDeck.LaLogos
 {
     // la.logos: caps-gesture dictation as a casu-deck
-    // module. port of the standalone shell's orchestration
-    // (shell/Logos.Shell/ShellHost.cs, retired reference):
-    // caps hook -> gesture machine -> capture + brain
-    // commands -> overlay preview -> insertion. tray and
-    // balloons become host toasts + status chip + log; the
-    // settings window is gone, deck options renders the
-    // declared rows and persists them to the [logos] ini
-    // section.
+    // module (contract v16). caps edges arrive as la.keys
+    // hold-bind dispatches (hold-capslock on the
+    // dictation.hold command slug): press = logos-hold,
+    // release = logos-hold-release, conditional esc =
+    // logos-hold-esc while armed. gesture timing
+    // (hold/tap/double-tap) stays module-side in
+    // Logos.Core; la.keys owns the hook, swallows the key,
+    // and sends synthetic releases before capture
+    // suspend / rebind / drain, so no take sticks held.
+    // there is no module-owned keyboard hook anymore.
     //
-    // the module owns its own caps low-level hook, same
-    // precedent as la.keybinds owning its hook: la.keybinds
-    // chords are press-only and never suppress, so caps
-    // hold/release/swallow is not expressible there. this
-    // hook swallows caps edges only, plus esc while a take
-    // is recording; everything else passes through.
+    // the brain is a declared dependency: Dependencies
+    // below mirrors module.json "dependencies" exactly
+    // (ci injects the brain sha256 into both from one
+    // computed hash), and the host owns its lifecycle --
+    // start before Activate, restart on crash with
+    // backoff + cap, kill at drain. this module never
+    // spawns, attaches to, or kills the brain; it reads
+    // dependency state from the host and brain readiness
+    // from /status. model_dir/python reach the brain as
+    // {ini:logos.*} arg placeholders resolved per restart.
     //
-    // brain dependency, interim shape: module.json declares
-    // the logos-brain sidecar in a "dependencies" array
-    // (inert today -- no host dependency supervision exists
-    // yet, that is a deck-side relay item, and the host
-    // manifest parser ignores unknown keys). until the host
-    // supervises it, this module does attach-or-spawn
-    // itself like the standalone shell did, restarts a
-    // spawned brain that dies while the module runs, and
-    // kills only a brain it spawned, on Drain. a brain it
-    // merely attached to is never killed.
-    //
-    // orchestration is ui-thread affine, like the shell:
-    // hook callbacks and timers marshal onto the dispatcher
-    // captured at Activate, and brain awaits resume there,
-    // which clipboard insertion requires.
+    // orchestration is ui-thread affine: command
+    // dispatches and timers run on the dispatcher captured
+    // at Activate, and brain awaits resume there, which
+    // clipboard insertion requires.
     public sealed class LogosModule : ICasuModule
     {
         public string Id => "la.logos";
@@ -54,11 +47,29 @@ namespace CasuDeck.LaLogos
                 ?.InformationalVersion ?? "0.1.0";
         // matches contract_version in the published
         // module.json; bump both together.
-        public int ContractVersion => 15;
+        public int ContractVersion => 16;
 
         public IReadOnlyList<ModuleCommandDescriptor>
             Commands { get; } = new[]
         {
+            new ModuleCommandDescriptor
+            {
+                // the hold-bind slug: [keys]
+                // dictation.hold=hold-capslock (seeded on
+                // first activate when unbound). press and
+                // release dispatch logos-hold /
+                // logos-hold-release; conditional esc
+                // dispatches logos-hold-esc while armed.
+                Id = HoldEdges.Slug,
+                Module = "logos",
+                Title = "hold caps dictation",
+                Description =
+                    "caps push-to-talk / tap toggle " +
+                    "(hold bind; palette use is toggle)",
+                Action = HoldEdges.PressAction,
+                Keywords =
+                    "dictation dictate hold caps record mic",
+            },
             new ModuleCommandDescriptor
             {
                 Id = "dictation.toggle",
@@ -87,7 +98,7 @@ namespace CasuDeck.LaLogos
                 Module = "logos",
                 Title = "dictation status",
                 Description =
-                    "brain, hook, mic and take state",
+                    "brain dependency, mic and take state",
                 Action = "logos-status",
                 Keywords =
                     "dictation dictate status brain health",
@@ -141,9 +152,10 @@ namespace CasuDeck.LaLogos
                 Group = "logos",
                 Kind = "text",
                 Default = "",
-                Help = "passed to a spawned brain; " +
-                    "empty lets the brain decide; " +
-                    "applies on next spawn",
+                Help = "parakeet model directory for " +
+                    "the brain dependency; empty means " +
+                    "asr unavailable; applies on brain " +
+                    "restart",
             },
             new ModuleSettingsRowDescriptor
             {
@@ -154,7 +166,33 @@ namespace CasuDeck.LaLogos
                 Kind = "text",
                 Default = "python",
                 Help = "python for the brain's asr " +
-                    "worker; applies on next spawn",
+                    "worker; applies on brain restart",
+            },
+        };
+
+        // declared brain dependency (contract v16). must
+        // mirror module.json "dependencies" exactly; the
+        // sha256 is a build output injected at compile
+        // time (BrainDependencySha256, generated) from the
+        // same hash ci writes into the manifest.
+        public IReadOnlyList<ModuleDependencyDescriptor>
+            Dependencies { get; } = new[]
+        {
+            new ModuleDependencyDescriptor
+            {
+                Id = BrainDependency.Id,
+                Executable = BrainDependency.Executable,
+                Sha256 = BrainDependencySha256.Value,
+                Args = BrainDependency.Args,
+                HealthUrl = BrainDependency.HealthUrl,
+                Required = BrainDependency.Required,
+                Restart = BrainDependency.Restart,
+                MaxRestarts = BrainDependency.MaxRestarts,
+                RestartWindowSeconds =
+                    BrainDependency.RestartWindowSeconds,
+                BackoffMs = BrainDependency.BackoffMs,
+                StopTimeoutMs =
+                    BrainDependency.StopTimeoutMs,
             },
         };
 
@@ -163,7 +201,10 @@ namespace CasuDeck.LaLogos
         private BrainClient _brain =
             new BrainClient("http://127.0.0.1:47841");
         private GestureMachine _gestures = new GestureMachine();
+        private HoldEdges? _edges;
         private bool _gestureRebuildPending;
+        private bool _escArmed;
+        private bool _captureSuspended;
 
         private readonly PreRollBuffer _preRoll =
             new PreRollBuffer();
@@ -174,9 +215,6 @@ namespace CasuDeck.LaLogos
         private IModuleWindowHandle? _overlayHandle;
         private Dispatcher? _dispatcher;
 
-        private IntPtr _hook;
-        private Native.LowLevelKeyboardProc? _hookProc;
-        private bool _capsDown;
         private bool _capturingTake;
         private double _peak;
         private DateTime _takeStartedUtc;
@@ -184,12 +222,8 @@ namespace CasuDeck.LaLogos
         private DispatcherTimer? _tickTimer;
         private DispatcherTimer? _previewTimer;
         private DispatcherTimer? _toggleTimer;
-        private int _tickCount;
 
-        private Process? _spawnedBrain;
-        private DateTime _lastBrainSpawnUtc =
-            DateTime.MinValue;
-        private bool _ensuringBrain;
+        private bool _checkingBrain;
         private string _brainStatus =
             "brain: not checked yet";
         private bool _brainKnownDown;
@@ -207,6 +241,7 @@ namespace CasuDeck.LaLogos
             _brain = new BrainClient(_settings.BrainUrl);
             _gestures = new GestureMachine(
                 _settings.MaxTakeSeconds * 1000L);
+            _edges = new HoldEdges(_gestures);
             host.Log("la.logos initialized (brain " +
                 _settings.BrainUrl + ", max take " +
                 _settings.MaxTakeSeconds + "s, overlay " +
@@ -252,16 +287,9 @@ namespace CasuDeck.LaLogos
                     " — dictation cannot capture.",
                     error: true);
 
-            _hookProc = HookProc;
-            _hook = Native.SetWindowsHookEx(
-                Native.WH_KEYBOARD_LL, _hookProc,
-                Native.GetModuleHandle(null), 0);
-            if (_hook == IntPtr.Zero)
-                Toast("la.logos: keyboard hook failed",
-                    "caps gestures will not work " +
-                    "(win32 error " +
-                    Marshal.GetLastWin32Error() + ").",
-                    error: true);
+            SeedDefaultBindAndSettings();
+            _captureSuspended =
+                _host.KeybindCaptureSuspended;
 
             _tickTimer = new DispatcherTimer(
                 TimeSpan.FromMilliseconds(50),
@@ -276,10 +304,12 @@ namespace CasuDeck.LaLogos
                 _dispatcher);
             _previewTimer.Start();
 
-            _ = EnsureBrainAsync();
-            _host.Log("la.logos active (hook " +
-                (_hook != IntPtr.Zero ? "up" : "down") +
-                ", mic " + (_micOk ? "up" : "down") + ")");
+            _ = CheckBrainAsync();
+            _host.Log("la.logos active (mic " +
+                (_micOk ? "up" : "down") +
+                ", brain dependency " +
+                _host.GetDependencyState(
+                    BrainDependency.Id).Describe() + ")");
         }
 
         public void OnConfigChanged()
@@ -312,16 +342,17 @@ namespace CasuDeck.LaLogos
             }
             if (!_settings.OverlayEnabled)
                 _overlay?.Hide();
-            // model_dir/python only reach a spawned brain;
-            // a running brain is not restarted under the
-            // user for a settings edit.
+            // model_dir/python reach the brain as ini arg
+            // placeholders at its next (re)start; a running
+            // brain is not restarted under the user for a
+            // settings edit.
             _host.Log("la.logos config re-read (brain " +
                 _settings.BrainUrl + ", max take " +
                 _settings.MaxTakeSeconds + "s, overlay " +
                 (_settings.OverlayEnabled ? "on" : "off") +
-                "; model/python apply on next spawn)");
+                "; model/python apply on brain restart)");
             if (brainUrlChanged && _active)
-                _ = EnsureBrainAsync();
+                _ = CheckBrainAsync();
         }
 
         public string? ExecuteCommand(string action)
@@ -329,6 +360,12 @@ namespace CasuDeck.LaLogos
             if (_host == null || !_active || _drained)
                 throw new InvalidOperationException(
                     "la.logos generation not active");
+            var edge = _edges?.Dispatch(action, NowMs());
+            if (edge.HasValue)
+            {
+                Apply(edge.Value);
+                return null;
+            }
             switch (action)
             {
                 case "logos-toggle":
@@ -339,7 +376,7 @@ namespace CasuDeck.LaLogos
                     Apply(_gestures.EscDown(NowMs()));
                     return "take cancelled";
                 case "logos-status":
-                    _ = EnsureBrainAsync();
+                    _ = CheckBrainAsync();
                     return StatusText();
                 default:
                     throw new InvalidOperationException(
@@ -352,18 +389,19 @@ namespace CasuDeck.LaLogos
             return _brainStatus + "\n" +
                 "gesture: " + _gestures.State +
                 (_capturingTake ? ", capturing" : "") +
-                "\nhook: " +
-                (_hook != IntPtr.Zero ? "up" : "down") +
-                ", mic: " + (_micOk ? "up" : "down") +
-                ", brain process: " +
-                (_spawnedBrain != null
-                    ? "spawned by module"
-                    : "attached or none");
+                "\nmic: " + (_micOk ? "up" : "down") +
+                ", esc armed: " + (_escArmed ? "yes" : "no") +
+                ", capture suspended: " +
+                (_captureSuspended ? "yes" : "no") +
+                "\nbrain dependency: " +
+                (_host?.GetDependencyState(
+                    BrainDependency.Id).Describe()
+                    ?? "unknown");
         }
 
         // toggle is a synthesized caps tap through the same
         // gesture machine -- one state machine, no parallel
-        // command-side take state to desync from the hook.
+        // command-side take state to desync from the edges.
         // consequences, by state: idle starts a toggle take
         // (overlay after the double-tap window, same as a
         // physical tap); toggle-recording stops and
@@ -421,15 +459,11 @@ namespace CasuDeck.LaLogos
         {
             if (_drained) return;
             _drained = true;
-            // unhook first: no caps edge may reach a
-            // draining generation, and the next generation
-            // must not fight this hook for caps.
-            if (_hook != IntPtr.Zero)
-            {
-                Native.UnhookWindowsHookEx(_hook);
-                _hook = IntPtr.Zero;
-            }
-            _hookProc = null;
+            // disarm conditional esc first: no esc swallow
+            // may outlive the generation. the host stops
+            // the brain dependency at drain; nothing here
+            // kills it.
+            SetEscArmed(false);
             _tickTimer?.Stop();
             _previewTimer?.Stop();
             _toggleTimer?.Stop();
@@ -450,38 +484,17 @@ namespace CasuDeck.LaLogos
             _overlayHandle?.Dispose();
             _overlayHandle = null;
             SetChip(null, "");
-            KillSpawnedBrain();
             _active = false;
             _host?.Log("la.logos drained");
         }
 
         public void Dispose() => Drain();
 
-        private void KillSpawnedBrain()
-        {
-            // only a brain this module spawned; an attached
-            // brain outlives the generation and the next
-            // one attaches to it.
-            try
-            {
-                if (_spawnedBrain != null
-                    && !_spawnedBrain.HasExited)
-                    _spawnedBrain.Kill();
-            }
-            catch (Exception ex)
-            {
-                _host?.LogError(
-                    "la.logos: spawned brain kill failed",
-                    ex);
-            }
-            _spawnedBrain?.Dispose();
-            _spawnedBrain = null;
-        }
-
         private void RebuildGestures()
         {
             _gestures = new GestureMachine(
                 _settings.MaxTakeSeconds * 1000L);
+            _edges = new HoldEdges(_gestures);
             _gestureRebuildPending = false;
         }
 
@@ -500,75 +513,21 @@ namespace CasuDeck.LaLogos
                         .TotalSeconds);
             _peak *= 0.7;
 
-            // interim supervision (see header): a spawned
-            // brain that dies while the module runs is
-            // respawned, at most one attempt per 10s so a
-            // crashing brain cannot storm. an attached
-            // brain dying surfaces at the next take/status,
-            // where EnsureBrainAsync re-runs attach-or-spawn.
-            if (++_tickCount % 100 == 0
-                && _spawnedBrain != null
-                && SpawnedBrainExited()
-                && DateTime.UtcNow - _lastBrainSpawnUtc
-                    > TimeSpan.FromSeconds(10))
-            {
-                _host?.Log("la.logos: spawned brain " +
-                    "exited; respawning");
-                _ = EnsureBrainAsync();
-            }
         }
 
-        private bool SpawnedBrainExited()
+        // brain readiness is read, never managed: the host
+        // supervises the declared dependency (process
+        // state via GetDependencyState), /status says
+        // whether asr is ready. loud when either is down.
+        private async Task CheckBrainAsync()
         {
-            try
-            {
-                return _spawnedBrain == null
-                    || _spawnedBrain.HasExited;
-            }
-            catch
-            {
-                return true;
-            }
-        }
-
-        // brain: attach if it answers; otherwise spawn
-        // logos-brain.exe beside the module (install dir as
-        // fallback) if present. loud either way it ends up
-        // down. interim module-side supervision until the
-        // host owns the declared dependency.
-        private async Task EnsureBrainAsync()
-        {
-            if (_ensuringBrain || _drained) return;
-            _ensuringBrain = true;
+            if (_checkingBrain || _drained) return;
+            _checkingBrain = true;
             try
             {
                 var status = await _brain.GetStatusAsync();
-                if (!status.Reachable && !_drained)
-                {
-                    var brainExe = FindBrainExe();
-                    if (brainExe != null)
-                    {
-                        try
-                        {
-                            SpawnBrain(brainExe);
-                            for (var i = 0;
-                                i < 20 && !status.Reachable
-                                    && !_drained;
-                                i++)
-                            {
-                                await Task.Delay(500);
-                                status = await _brain
-                                    .GetStatusAsync();
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Toast(
-                                "la.logos: brain spawn failed",
-                                ex.Message, error: true);
-                        }
-                    }
-                }
+                var dep = _host?.GetDependencyState(
+                    BrainDependency.Id);
                 _brainKnownDown = !status.Reachable;
                 _brainAsrNotReady =
                     status.Reachable && !status.AsrReady;
@@ -578,12 +537,16 @@ namespace CasuDeck.LaLogos
                             ? ", asr ready"
                             : ", asr NOT ready (" +
                               status.Detail +
-                              ") — takes will fail " +
-                              "loudly, audio kept")
+                              ") \u2014 set [logos] " +
+                              "model_dir/python in deck " +
+                              "options; takes fail loudly, " +
+                              "audio kept")
                     : "brain: DOWN at " + _settings.BrainUrl
                         + " (" + status.Detail +
-                        "). start logos-brain or put " +
-                        "logos-brain.exe beside the module.";
+                        "; dependency " +
+                        (dep?.Describe() ?? "unknown") +
+                        "). the host restarts it; if it " +
+                        "stays down, check the deck log.";
                 _host?.Log("la.logos " + _brainStatus);
                 if (!status.Reachable || !status.AsrReady)
                     Toast("la.logos", _brainStatus,
@@ -592,54 +555,84 @@ namespace CasuDeck.LaLogos
             }
             finally
             {
-                _ensuringBrain = false;
+                _checkingBrain = false;
             }
         }
 
-        private string? FindBrainExe()
+        // first-activate seeding, write-only-when-absent:
+        // the default hold bind ([keys] dictation.hold=
+        // hold-capslock) so caps works without a palette
+        // capture first, and [logos] model_dir/python
+        // migrated from the retired standalone shell's
+        // settings.json when the ini has none. existing
+        // ini values always win; a seeded bind the user
+        // later unbinds (empty value) is present-but-empty
+        // and is not re-seeded.
+        private void SeedDefaultBindAndSettings()
         {
-            if (_host == null) return null;
-            foreach (var dir in new[]
-                { _host.ModuleDir, _host.InstallDir })
-            {
-                if (string.IsNullOrEmpty(dir)) continue;
-                var candidate = Path.Combine(dir,
-                    "logos-brain.exe");
-                if (File.Exists(candidate)) return candidate;
-            }
-            return null;
-        }
-
-        private void SpawnBrain(string brainExe)
-        {
-            if (_spawnedBrain != null
-                && SpawnedBrainExited())
-            {
-                _spawnedBrain.Dispose();
-                _spawnedBrain = null;
-            }
-            var args = "";
-            if (!string.IsNullOrWhiteSpace(
-                    _settings.ModelDir))
-                args += " -model-dir \"" +
-                    _settings.ModelDir + "\"";
-            if (!string.IsNullOrWhiteSpace(_settings.Python))
-                args += " -python \"" +
-                    _settings.Python + "\"";
-            _lastBrainSpawnUtc = DateTime.UtcNow;
-            _spawnedBrain = Process.Start(
-                new ProcessStartInfo
+            if (_host == null) return;
+            var writes =
+                new List<ModuleIniWrite>();
+            if (_host.GetIniValue("keys", HoldEdges.Slug)
+                    == null)
+                writes.Add(new ModuleIniWrite
                 {
-                    FileName = brainExe,
-                    Arguments = args.Trim(),
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WorkingDirectory =
-                        Path.GetDirectoryName(brainExe)
-                        ?? "",
+                    Section = "keys",
+                    Key = HoldEdges.Slug,
+                    Value = HoldEdges.DefaultBindSpec,
                 });
-            _host?.Log("la.logos: spawned brain " +
-                brainExe);
+            var legacy = ReadLegacyShellSettings();
+            if (legacy != null)
+            {
+                if (string.IsNullOrWhiteSpace(
+                        _settings.ModelDir)
+                    && !string.IsNullOrWhiteSpace(
+                        legacy.ModelDir))
+                    writes.Add(new ModuleIniWrite
+                    {
+                        Section = LogosSettings.Section,
+                        Key = "model_dir",
+                        Value = legacy.ModelDir,
+                    });
+                if ((_settings.Python == "python"
+                        || string.IsNullOrWhiteSpace(
+                            _settings.Python))
+                    && !string.IsNullOrWhiteSpace(
+                        legacy.Python)
+                    && legacy.Python != "python")
+                    writes.Add(new ModuleIniWrite
+                    {
+                        Section = LogosSettings.Section,
+                        Key = "python",
+                        Value = legacy.Python,
+                    });
+            }
+            if (writes.Count == 0) return;
+            _host.Log("la.logos: seeding ini (" +
+                string.Join(", ", writes.ConvertAll(
+                    w => "[" + w.Section + "] " + w.Key +
+                        "=" + w.Value)) + ")");
+            _ = _host.SetIniValuesAsync(writes);
+        }
+
+        private static ShellSettings?
+            ReadLegacyShellSettings()
+        {
+            try
+            {
+                var path = Path.Combine(
+                    Environment.GetFolderPath(
+                        Environment.SpecialFolder
+                            .ApplicationData),
+                    "la-logos", "settings.json");
+                if (!File.Exists(path)) return null;
+                return ShellSettings.FromJson(
+                    File.ReadAllText(path));
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private void Toast(string title, string body,
@@ -680,59 +673,9 @@ namespace CasuDeck.LaLogos
         private static long NowMs() =>
             Environment.TickCount64;
 
-        private IntPtr HookProc(int nCode, IntPtr wParam,
-            IntPtr lParam)
-        {
-            if (nCode >= 0 && !_drained)
-            {
-                var data = Marshal.PtrToStructure<
-                    Native.KBDLLHOOKSTRUCT>(lParam);
-                var msg = wParam.ToInt32();
-                var isDown = msg == Native.WM_KEYDOWN
-                    || msg == Native.WM_SYSKEYDOWN;
-                var isUp = msg == Native.WM_KEYUP
-                    || msg == Native.WM_SYSKEYUP;
-
-                if (data.vkCode == Native.VK_CAPITAL
-                    && data.dwExtraInfo
-                        != Native.CapsToggleMagic)
-                {
-                    // swallow every caps edge: no gesture
-                    // leaks a caps flip except the
-                    // deliberate double-tap injection.
-                    if (isDown && !_capsDown)
-                    {
-                        _capsDown = true;
-                        var now = NowMs();
-                        Post(() => Apply(
-                            _gestures.CapsDown(now)));
-                    }
-                    else if (isUp && _capsDown)
-                    {
-                        _capsDown = false;
-                        var now = NowMs();
-                        Post(() => Apply(
-                            _gestures.CapsUp(now)));
-                    }
-                    return new IntPtr(1);
-                }
-                if (data.vkCode == Native.VK_ESCAPE
-                    && isDown && _gestures.Recording)
-                {
-                    var now = NowMs();
-                    Post(() => Apply(
-                        _gestures.EscDown(now)));
-                    return new IntPtr(1);
-                }
-            }
-            return Native.CallNextHookEx(_hook, nCode,
-                wParam, lParam);
-        }
-
         private void Post(Action action)
         {
-            // defer off the hook callback either way, like
-            // the shell did.
+            // marshal onto the ui dispatcher.
             if (_dispatcher != null)
                 _dispatcher.BeginInvoke(action);
             else
@@ -772,6 +715,7 @@ namespace CasuDeck.LaLogos
             }
             if (action.HasFlag(GestureAction.StopTake))
                 _ = StopTakeAsync();
+            SyncEscArmed();
             UpdateChip();
         }
 

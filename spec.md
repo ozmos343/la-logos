@@ -30,9 +30,9 @@ the module declares the brain as a dependency: the host starts the sidecar
 when the module loads, restarts it if it goes down while the module runs,
 and kills it when the module unloads. daemon/shell split, like the deck
 itself. updates pull through the module channel; installing own software
-never needs an ssh grant. until host dependency supervision exists deck-side,
-the module attach-or-spawns the brain itself and kills only a brain it
-spawned — interim shape, named in `docs/module-contract.md`.
+never needs an ssh grant. host dependency supervision landed deck-side
+(contract 16, 2026-12-25); the module declares the brain and never
+spawns or kills it. shape in `docs/module-contract.md`.
 
 phone is later. phone dictation is a keyboard-replacement problem, a second product.
 
@@ -71,12 +71,11 @@ phone is later. phone dictation is a keyboard-replacement problem, a second prod
   are commands; hold-to-speak is just button-pressed and button-released commands — the
   keybind layer maps press edge -> dictation.start, release edge -> dictation.stop. toggle
   is the same pair driven by alternating presses. no special lifecycle machinery in the
-  command model; edges are binds. verified limit, 2026-12-25: the deck's
-  la.keybinds contract today is press-only chords that never suppress a key,
-  so caps hold/release/swallow is not expressible as a bind yet; the module
-  owns its caps hook (the la.keybinds precedent: a headless module owning its
-  hook) and declares dictation commands to the registry for palette/cheatsheet.
-  if la.keybinds grows press/release + suppress binds, the hook moves there.
+  command model; edges are binds. landed 2026-12-25: la.keybinds renamed
+  la.keys and grew hold binds (hold-<key>: press/release raw edges, key
+  swallowed, conditional esc while armed, synthetic releases before
+  capture suspend). caps is `[keys] dictation.hold=hold-capslock`;
+  gesture timing stays module-side. no module-owned hook.
 
 ## architecture
 
@@ -84,8 +83,9 @@ three layers, same as research.md, with layer 3 as roadmap:
 
 1. capture + insertion (casu-deck module, `module/la.logos`)
    - caps lock gestures: hold = push-to-talk, tap = toggle, double-tap = caps,
-     esc cancels (gesture map below). module-owned hook swallowing caps edges
-     only; deck binds (double-alt prompt, ctrl+alt+win semantic layer) untouched.
+     esc cancels (gesture map below). caps edges arrive as la.keys hold-bind
+     dispatches; deck binds (double-alt prompt, ctrl+alt+win semantic layer)
+     untouched.
    - pre-roll buffer (~500ms) so the first word isn't clipped.
    - live overlay preview: partial transcript + level meter + unmistakable recording
      indicator, code-built window registered with the shell (click-through,
@@ -95,9 +95,9 @@ three layers, same as research.md, with layer 3 as roadmap:
      insertion failure must be loud and recoverable (text stays available), never silent loss.
    - settings are declared rows in the deck options surface; status rides the
      bar chip + toasts. no tray icon, no settings window of its own.
-   - brain dependency declared in the module manifest with lifecycle
-     (start on load, restart on crash, kill on unload); host supervision is
-     the deck-side half, interim attach-or-spawn until it lands.
+   - brain dependency declared in code + module manifest (contract 16,
+     the two carriers must agree, sha256 pinned) with host-supervised
+     lifecycle: start before activate, restart on crash, kill on unload.
 
 2. asr + cleanup (the brain, portable, own local service)
    - local asr, resident model, never loaded per take. parakeet tdt 0.6b v3 int8

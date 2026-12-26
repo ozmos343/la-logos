@@ -197,3 +197,108 @@ public class SettingsTests
         Assert.Equal("http://127.0.0.1:47841", ShellSettings.FromJson("not json").BrainUrl);
     }
 }
+
+public class HoldEdgeTests
+{
+    [Fact]
+    public void PressReleaseEdgesDriveHoldGesture()
+    {
+        var edges = new HoldEdges(new GestureMachine());
+        Assert.False(edges.EscArmed);
+        Assert.Equal(GestureAction.StartTake,
+            edges.Dispatch(HoldEdges.PressAction, 0));
+        Assert.True(edges.EscArmed); // recording: esc armed
+        Assert.Equal(GestureAction.ShowOverlay,
+            edges.Gestures.Tick(400));
+        Assert.Equal(
+            GestureAction.StopTake | GestureAction.HideOverlay,
+            edges.Dispatch(HoldEdges.ReleaseAction, 2000));
+        Assert.False(edges.EscArmed);
+    }
+
+    [Fact]
+    public void TapEdgesToggleAndEscCancelsWhileArmed()
+    {
+        var edges = new HoldEdges(new GestureMachine());
+        edges.Dispatch(HoldEdges.PressAction, 0);
+        Assert.Equal(GestureAction.None,
+            edges.Dispatch(HoldEdges.ReleaseAction, 120));
+        // toggle take running, caps up: esc stays armed
+        // (consumer-armed seam, not just while held).
+        Assert.True(edges.EscArmed);
+        Assert.Equal(GestureAction.CancelTake,
+            edges.Dispatch(HoldEdges.EscAction, 500));
+        Assert.False(edges.EscArmed);
+        Assert.False(edges.Gestures.Recording);
+    }
+
+    [Fact]
+    public void DoubleTapEdgesCancelAndToggleCaps()
+    {
+        var edges = new HoldEdges(new GestureMachine());
+        edges.Dispatch(HoldEdges.PressAction, 0);
+        edges.Dispatch(HoldEdges.ReleaseAction, 100);
+        Assert.Equal(
+            GestureAction.CancelTake | GestureAction.ToggleCaps,
+            edges.Dispatch(HoldEdges.PressAction, 300));
+        Assert.False(edges.EscArmed);
+        Assert.Equal(GestureAction.None,
+            edges.Dispatch(HoldEdges.ReleaseAction, 400));
+    }
+
+    [Fact]
+    public void NonEdgeActionsAreNotRouted()
+    {
+        var edges = new HoldEdges(new GestureMachine());
+        Assert.Null(edges.Dispatch("logos-toggle", 0));
+        Assert.Null(edges.Dispatch("logos-status", 0));
+        Assert.False(edges.Gestures.Recording);
+    }
+
+    [Fact]
+    public void SyntheticReleaseEndsHoldTake()
+    {
+        // capture suspend / rebind / drain: la.keys sends a
+        // synthetic release first, so a held take stops
+        // instead of sticking in recording.
+        var edges = new HoldEdges(new GestureMachine());
+        edges.Dispatch(HoldEdges.PressAction, 0);
+        edges.Gestures.Tick(400);
+        Assert.Equal(
+            GestureAction.StopTake | GestureAction.HideOverlay,
+            edges.Dispatch(HoldEdges.ReleaseAction, 450));
+        Assert.Equal(GestureState.Idle, edges.Gestures.State);
+    }
+}
+
+public class BrainDependencyTests
+{
+    [Fact]
+    public void DeclarationShapeMatchesContract16()
+    {
+        // module.json must mirror these values exactly or
+        // the host refuses the generation; ci packaging
+        // asserts the manifest against the same shape.
+        Assert.Equal("brain", BrainDependency.Id);
+        Assert.Equal("logos-brain.exe",
+            BrainDependency.Executable);
+        Assert.DoesNotContain("/", BrainDependency.Executable);
+        Assert.DoesNotContain("\\", BrainDependency.Executable);
+        Assert.Equal("http://127.0.0.1:47841/status",
+            BrainDependency.HealthUrl);
+        Assert.True(BrainDependency.Required);
+        Assert.Equal("on-failure", BrainDependency.Restart);
+        Assert.Equal(5, BrainDependency.MaxRestarts);
+        Assert.Equal(60, BrainDependency.RestartWindowSeconds);
+        Assert.Equal(500, BrainDependency.BackoffMs);
+        Assert.Equal(3000, BrainDependency.StopTimeoutMs);
+        Assert.Equal(
+            new[]
+            {
+                "-model-dir", "{ini:logos.model_dir=}",
+                "-python", "{ini:logos.python=python}",
+                "-threads", "4",
+            },
+            BrainDependency.Args);
+    }
+}

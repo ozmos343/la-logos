@@ -18,10 +18,16 @@
     <LangVersion>12</LangVersion>
     <AssemblyName>CasuDeck.LaLogos</AssemblyName>
     <RootNamespace>CasuDeck.LaLogos</RootNamespace>
-    <Version>0.1.0</Version>
-    <ModuleVersion>0.1.0</ModuleVersion>
+    <Version>0.2.0</Version>
+    <ModuleVersion>0.2.0</ModuleVersion>
     <ModuleBuild>0</ModuleBuild>
-    <ModuleHistoryUrl></ModuleHistoryUrl>
+    <ModuleHistoryUrl>https://github.com/casuconsulto/la-logos/commits/main/module/la.logos</ModuleHistoryUrl>
+    <!-- brain sha256, injected by ci from the built brain
+         binary; zeros for a local build that never ships.
+         the same value lands in module.json dependencies
+         and in the compiled descriptor -- host refuses a
+         generation where the two disagree. -->
+    <BrainSha256 Condition="'$(BrainSha256)' == ''">0000000000000000000000000000000000000000000000000000000000000000</BrainSha256>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -34,23 +40,29 @@
     <ProjectReference Include="..\..\shell\Logos.Core\Logos.Core.csproj"
                       GlobalPropertiesToRemove="Version;InformationalVersion" />
   </ItemGroup>
-  <!-- manifest: casu-deck-module/v1 plus a "dependencies"
-       array declaring the brain sidecar. no host dependency
-       declaration/supervision exists yet (deck-side relay
-       item), and the host manifest parser reads only the
-       keys it knows, so the extra array is inert today;
-       it is the declaration the future host supervisor
-       consumes, and until then the module does
-       attach-or-spawn itself and kills only a brain it
-       spawned, on Drain. keep the json valid: one line,
-       quotes escaped for msbuild. -->
+  <!-- generated brain hash constant: Dependencies in code
+       and module.json below carry the same $(BrainSha256). -->
+  <Target Name="GenerateBrainSha256" BeforeTargets="CoreCompile">
+    <WriteLinesToFile
+        File="$(IntermediateOutputPath)BrainDependencySha256.g.cs"
+        Lines="namespace CasuDeck.LaLogos { internal static class BrainDependencySha256 { public const string Value = &quot;$(BrainSha256)&quot;; } }"
+        Overwrite="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)BrainDependencySha256.g.cs" />
+    </ItemGroup>
+  </Target>
+  <!-- manifest: casu-deck-module/v1, contract 16, with the
+       brain declared as a host-supervised dependency.
+       field values mirror Logos.Core BrainDependency +
+       $(BrainSha256); ci packaging asserts the agreement.
+       keep the json valid: one line, quotes escaped. -->
   <Target Name="GenerateModuleManifest" AfterTargets="Publish">
     <GetFileHash Files="$(PublishDir)CasuDeck.LaLogos.dll" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="LaLogosDllSha256" />
     </GetFileHash>
     <WriteLinesToFile
         File="$(PublishDir)module.json"
-        Lines="{&quot;schema&quot;:&quot;casu-deck-module/v1&quot;,&quot;id&quot;:&quot;la.logos&quot;,&quot;version&quot;:&quot;$(ModuleVersion)&quot;,&quot;build&quot;:$(ModuleBuild),&quot;history_url&quot;:&quot;$(ModuleHistoryUrl)&quot;,&quot;contract_version&quot;:15,&quot;assembly&quot;:&quot;CasuDeck.LaLogos.dll&quot;,&quot;entry_type&quot;:&quot;CasuDeck.LaLogos.LogosModule&quot;,&quot;sha256&quot;:&quot;$([System.String]::Copy('$(LaLogosDllSha256)').ToLowerInvariant())&quot;,&quot;dependencies&quot;:[{&quot;id&quot;:&quot;logos-brain&quot;,&quot;kind&quot;:&quot;sidecar&quot;,&quot;command&quot;:&quot;logos-brain.exe&quot;,&quot;command_location&quot;:&quot;beside module&quot;,&quot;health&quot;:&quot;http://127.0.0.1:47841/status&quot;,&quot;lifecycle&quot;:[&quot;start-on-module-load&quot;,&quot;restart-on-crash-while-module-running&quot;,&quot;kill-on-module-unload&quot;]}]}"
+        Lines="{&quot;schema&quot;:&quot;casu-deck-module/v1&quot;,&quot;id&quot;:&quot;la.logos&quot;,&quot;version&quot;:&quot;$(ModuleVersion)&quot;,&quot;build&quot;:$(ModuleBuild),&quot;history_url&quot;:&quot;$(ModuleHistoryUrl)&quot;,&quot;contract_version&quot;:16,&quot;assembly&quot;:&quot;CasuDeck.LaLogos.dll&quot;,&quot;entry_type&quot;:&quot;CasuDeck.LaLogos.LogosModule&quot;,&quot;sha256&quot;:&quot;$([System.String]::Copy('$(LaLogosDllSha256)').ToLowerInvariant())&quot;,&quot;dependencies&quot;:[{&quot;id&quot;:&quot;brain&quot;,&quot;executable&quot;:&quot;logos-brain.exe&quot;,&quot;sha256&quot;:&quot;$(BrainSha256)&quot;,&quot;args&quot;:[&quot;-model-dir&quot;,&quot;{ini:logos.model_dir=}&quot;,&quot;-python&quot;,&quot;{ini:logos.python=python}&quot;,&quot;-threads&quot;,&quot;4&quot;],&quot;health_url&quot;:&quot;http://127.0.0.1:47841/status&quot;,&quot;required&quot;:true,&quot;restart&quot;:&quot;on-failure&quot;,&quot;max_restarts&quot;:5,&quot;restart_window_seconds&quot;:60,&quot;backoff_ms&quot;:500,&quot;stop_timeout_ms&quot;:3000}]}"
         Overwrite="true" />
   </Target>
 </Project>

@@ -7,36 +7,61 @@ caps gestures, capture, overlay, and insertion. the brain owns resident
 asr, cleanup, take records, and the glossary. daemon/shell split, like
 the deck itself.
 
-## dependency declaration + lifecycle
+## dependency declaration + lifecycle (contract 16)
 
-the module manifest (`module.json`, schema `casu-deck-module/v1`)
-declares the brain in a `dependencies` array:
+the brain is declared twice, and the two carriers must agree or the
+host refuses the generation before cutover:
 
-- `id`: `logos-brain`, `kind`: `sidecar`
-- command: `logos-brain.exe` beside the module, with `-model-dir` /
-  `-python` from the module's settings rows
-- health: `GET http://127.0.0.1:47841/status`
-- lifecycle: start when the module loads, restart if it goes down while
-  the module runs, kill when the module unloads or goes down
+- code: `ICasuModule.Dependencies` in `LogosModule`, values from
+  `Logos.Core.BrainDependency`, sha256 injected at compile time.
+- manifest: `module.json` `dependencies` array, same values, same
+  sha256. ci builds the brain first and injects one computed hash
+  into both; packaging asserts the agreement.
 
-host-side dependency supervision does not exist in casu-deck yet
-(verified 2026-12-25: no dependency declaration in the module manifest
-schema or host context; the only respawn precedent is the deck daemon's
-own supervisor). until it lands, the module attach-or-spawns the brain
-itself — attach if `/status` answers, spawn beside the module if not,
-kill only a brain it spawned on drain, never an attached one. the
-declaration is already in the manifest so the host can take over
-without a module change. the parakeet model directory and python
-interpreter are settings, not artifact contents; the model (~640mb)
-and sherpa-onnx venv are provisioned on the machine, not shipped in
-the module channel.
+declaration: id `brain`, executable `logos-brain.exe` (plain file
+name beside the module), required, restart `on-failure` (max 5 in
+60s, backoff 500ms doubling), stop timeout 3000ms, health
+`GET http://127.0.0.1:47841/status`, args `-model-dir
+{ini:logos.model_dir=} -python {ini:logos.python=python} -threads 4`.
+model directory and python interpreter are settings, never artifact
+contents; the model (~640mb) and sherpa-onnx venv are provisioned
+on the machine. the asr worker script ships in the artifact at
+`asr/parakeet_worker.py`, beside the brain.
+
+host lifecycle: hash-verify before every (re)start, start after the
+old generation drains and before `Activate()`, required-start
+failure rolls the swap back, crash restart with backoff + cap, stop
+is stdin EOF (the brain shuts down gracefully when host-supervised)
+then kill tree after the stop timeout. the module never spawns,
+attaches to, or kills the brain; it reads process state from
+`GetDependencyState("brain")` and asr readiness from `/status`.
+
+first activate seeds, write-only-when-absent: `[keys]
+dictation.hold=hold-capslock`, and `[logos] model_dir` / `python`
+migrated from the retired standalone shell's
+`%AppData%\la-logos\settings.json` when the ini has none. existing
+ini values always win.
+
+## channel publish
+
+ci publishes the rolling github release `module-la.logos`:
+`module-la.logos.json` (channel manifest) +
+`casu-deck-module-la.logos.zip` (dll, `Logos.Core.dll`, brain,
+worker, `module.json`; per-file hashes cover all of them). the deck
+snapshot pointer (`up.casuconsulto.click/deck/module-la.logos.json`
+mirror, github fallback) merges the channel component over the
+snapshot; mirror sync flips after verifying the artifact. contracts
+are a vendored compile-only subset with a ci drift gate against the
+deck contracts source (`deploy/check-contracts-drift.ps1`); the
+reference assembly never ships in the artifact.
 
 ## commands
 
 dictation is commands in the deck registry, declared by the module:
-`dictation.toggle`, `dictation.cancel`, `dictation.status` — palette
-and cheatsheet presence, dispatch through the module. the caps gestures
-below are the primary surface; they drive the brain endpoints directly:
+`dictation.hold` (the hold-bind slug), `dictation.toggle`,
+`dictation.cancel`, `dictation.status` — palette and cheatsheet
+presence, dispatch through the module. the caps gestures below are
+the primary surface; they drive the brain endpoints directly:
 
 | brain command | call | body | returns |
 |---|---|---|---|
@@ -51,31 +76,30 @@ loudly (toast). insertion is the module's: clipboard paste with
 save/restore, key injection fallback per app, failure loud and
 recoverable (the text is in the stop response and in `GET /takes`).
 
-## caps lock gestures (module-owned hook)
+## caps lock gestures (la.keys hold bind)
 
-the deck's la.keybinds contract is press-only chords that never
-suppress a key (verified in deck source 2026-12-25), so hold/release/
-swallow cannot be a bind yet. the module owns a low-level hook
-swallowing caps edges only — the la.keybinds precedent of a headless
-module owning its hook — and esc only while a take is recording.
-drain unhooks before the next generation activates.
+caps is a la.keys hold bind: `[keys] dictation.hold=hold-capslock`.
+la.keys owns the hook, swallows the key, and dispatches raw edges —
+press `logos-hold`, release `logos-hold-release`, conditional esc
+`logos-hold-esc` while armed. auto-repeat is swallowed silent;
+synthetic releases precede capture suspend / rebind / drain, so no
+take sticks held. gesture timing stays module-side
+(`Logos.Core.HoldEdges` + `GestureMachine`). conditional esc is
+armed via `SetHoldEscArmed("dictation.hold", ...)` exactly while a
+take records. there is no module-owned keyboard hook.
 
 - hold caps = push-to-talk: press edge starts, release edge stops.
 - single tap caps = toggle dictation. capture starts instantly; the
   overlay delays 350ms before showing, until the tap is known single.
 - double-tap caps = toggle caps. the second tap inside the window
-  cancels the just-started take (`dictation.cancel`) and toggles caps;
-  the overlay never appeared.
-- hold never flips caps state; the hook swallows caps presses so no
-  gesture leaks a caps toggle except the deliberate double-tap.
+  cancels the just-started take (`dictation.cancel`) and toggles caps
+  (injected flip; la.keys ignores injected events); the overlay
+  never appeared.
+- hold never flips caps state; the bind swallows caps so no gesture
+  leaks a caps toggle except the deliberate double-tap.
 - esc during a take cancels and discards. generous max-take cap stops
   rather than records forever. ~500ms pre-roll so the first word is not
   clipped.
-
-known seam: palette keybind capture suspends la.keybinds chords, not
-this hook; capturing a caps bind would still toggle dictation. closing
-that is deck-side (capture suspend covering module hooks, or
-press/release binds in la.keybinds).
 
 ## overlay
 

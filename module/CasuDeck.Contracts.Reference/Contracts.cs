@@ -6,7 +6,7 @@ namespace CasuDeck.Contracts
     // compile-only subset of the deck's contracts, vendored
     // for building la.logos from this external repo. the host
     // assembly (casu-deck wpf/CasuDeck.Contracts, contract
-    // version 15 at vendoring time) is truth: signatures here
+    // version 16 at vendoring time) is truth: signatures here
     // are copied exactly for the types la.logos touches, and
     // nothing else. IModuleHostContext carries only the
     // members la.logos calls plus ShowInfo/ShowError; the
@@ -14,14 +14,14 @@ namespace CasuDeck.Contracts
     // calls resolve against the host type by name+signature
     // at runtime, so the subset is enough to compile.
     //
-    // drift risk, named: if the deck changes any signature
-    // copied here, this subset silently stops matching and
-    // the failure shows up at module load on the deck, not
-    // in this repo's ci. deck-side contracts distribution
-    // (a published reference assembly / package external
-    // modules build against) is the relay item that retires
-    // this file; until then, re-copy from the deck source
-    // whenever the contract version moves.
+    // drift risk, named and gated: contracts ruling (deck
+    // docs/module-feed.md, external modules) is external
+    // repo + this vendored compile-only subset + a drift
+    // gate in this repo's ci (deploy/check-contracts-drift.ps1
+    // fetches the deck contracts source and fails if the
+    // contract version moved or any member vendored here
+    // changed signature). re-copy from deck source whenever
+    // the gate fires.
     //
     // default interface members below keep the deck's
     // semantics exactly (empty no-op bodies): SetStatusChip
@@ -33,7 +33,7 @@ namespace CasuDeck.Contracts
 
     public static class ContractVersion
     {
-        public const int Current = 15;
+        public const int Current = 16;
         public const int MinSupported = 1;
 
         public static bool IsCompatible(int version,
@@ -104,6 +104,61 @@ namespace CasuDeck.Contracts
         public bool ClickThrough { get; set; }
     }
 
+    // one sidecar/daemon process a module declares as a
+    // dependency (contract v16). declaration is data, in
+    // two carriers that must agree: this descriptor from
+    // the constructed module, and module.json
+    // "dependencies". the host owns the lifecycle: start
+    // before Activate, restart on crash while the
+    // generation is active (backoff + cap), kill at
+    // drain/unload (stdin EOF, then kill tree after
+    // StopTimeoutMs). executable is a plain file name
+    // beside the module assembly; sha256 is required and
+    // verified before every (re)start. args verbatim, no
+    // shell; {ini:section.key[=default]} placeholders
+    // resolve from the deck ini at every (re)start.
+    public sealed class ModuleDependencyDescriptor
+    {
+        public string Id { get; set; } = "";
+        public string Executable { get; set; } = "";
+        public string Sha256 { get; set; } = "";
+        public string[] Args { get; set; } =
+            Array.Empty<string>();
+        public string HealthUrl { get; set; } = "";
+        public bool Required { get; set; } = true;
+        // always | on-failure | never
+        public string Restart { get; set; } =
+            "on-failure";
+        public int MaxRestarts { get; set; } = 5;
+        public int RestartWindowSeconds { get; set; }
+            = 60;
+        public int BackoffMs { get; set; } = 500;
+        public int StopTimeoutMs { get; set; } = 3000;
+    }
+
+    // host-reported state of one declared dependency.
+    // state: starting | running | restarting | failed |
+    // stopped. text, never colour alone.
+    public sealed class ModuleDependencyState
+    {
+        public string Id { get; set; } = "";
+        public string State { get; set; } = "stopped";
+        public int Pid { get; set; }
+        public int Restarts { get; set; }
+        public int? LastExitCode { get; set; }
+        public string LastError { get; set; } = "";
+
+        public string Describe() =>
+            Id + " " + State +
+            (Pid > 0 ? " pid " + Pid : "") +
+            (Restarts > 0
+                ? " restarts " + Restarts : "") +
+            (LastExitCode.HasValue
+                ? " last-exit " + LastExitCode.Value
+                : "") +
+            (LastError == "" ? "" : " -- " + LastError);
+    }
+
     // shell-side registration for one module window.
     // dispose unregisters; the host force-unregisters a
     // whole generation at drain.
@@ -132,6 +187,36 @@ namespace CasuDeck.Contracts
         string ModuleDir { get; }
         string InstallDir { get; }
 
+        // declared-dependency state for this generation
+        // (contract v16): read whether the sidecar is
+        // running / restarting / failed instead of probing
+        // or spawning it. unknown id = stopped state
+        // naming the miss, never a throw.
+        ModuleDependencyState GetDependencyState(
+            string dependencyId) =>
+            new ModuleDependencyState
+            {
+                Id = dependencyId,
+                State = "stopped",
+                LastError = "host does not supervise " +
+                    "dependencies (pre-v16 shell)",
+            };
+
+        IReadOnlyList<ModuleDependencyState>
+            GetDependencyStates() =>
+            Array.Empty<ModuleDependencyState>();
+
+        // keybind capture suspend (contract v16): true
+        // while palette keybind capture is listening.
+        bool KeybindCaptureSuspended => false;
+
+        // conditional esc for hold binds (contract v16):
+        // arm esc swallow for a bind slug while a take is
+        // live; esc dispatches action+"-esc" and never
+        // reaches the foreground app. disarm on session
+        // end. capture suspend disarms all.
+        void SetHoldEscArmed(string slug, bool armed) { }
+
         void Log(string message);
         void LogError(string message, Exception? error);
 
@@ -140,6 +225,11 @@ namespace CasuDeck.Contracts
         // the file themselves.
         IReadOnlyDictionary<string, string>
             GetIniSection(string section);
+
+        string? GetIniValue(string section, string key);
+
+        System.Threading.Tasks.Task SetIniValuesAsync(
+            IReadOnlyList<ModuleIniWrite> writes);
 
         // register a wpf Window (as object: contracts has
         // no wpf reference) for shell topmost / ceremony /
@@ -187,6 +277,22 @@ namespace CasuDeck.Contracts
             { get; }
         IReadOnlyList<ModuleSettingsRowDescriptor>
             SettingsRows { get; }
+
+        // declared sidecar dependencies (contract v16):
+        // must mirror module.json "dependencies" exactly
+        // or the host refuses the generation by name
+        // before cutover.
+        IReadOnlyList<ModuleDependencyDescriptor>
+            Dependencies =>
+            Array.Empty<ModuleDependencyDescriptor>();
+
+        // keybind capture suspend broadcast (contract
+        // v16): true while palette keybind capture is
+        // listening. hold binds get synthetic releases
+        // from la.keys before suspend; a module with its
+        // own hook stands down here.
+        void OnKeybindCaptureSuspendChanged(
+            bool suspended) { }
 
         void Initialize(IModuleHostContext host);
         string? CaptureSnapshot();
