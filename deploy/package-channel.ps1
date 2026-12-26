@@ -54,7 +54,7 @@ $idSources = @(
 foreach ($src in $idSources) {
   foreach ($m in [regex]::Matches(
       (Get-Content $src -Raw),
-      'Id\s*=\s*"([^"]+)"|const string (?:Slug|ToggleId|CancelId|StatusId) = "([^"]+)"')) {
+      'Id\s*=\s*"([^"]+\.[^"]+)"|const string (?:Slug|ToggleId|CancelId|StatusId) = "([^"]+)"')) {
     $id = @($m.Groups[1].Value, $m.Groups[2].Value) | Where-Object { $_ } |
       Select-Object -First 1
     if (-not $id.StartsWith('logos.')) {
