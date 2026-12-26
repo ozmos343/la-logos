@@ -13,8 +13,20 @@ public sealed class BrainClient
     public BrainClient(string baseUrl)
     {
         BaseUrl = baseUrl.TrimEnd('/');
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _http = new HttpClient(CreateHandler()) { Timeout = TimeSpan.FromSeconds(30) };
     }
+
+    // the brain is loopback-only by contract, so a proxy is never wanted.
+    // explicit handler also keeps the default handler's proxy
+    // auto-detection (native winhttp path) out of the connect entirely:
+    // on oz's lenovo that path died with an unhandled
+    // AccessViolationException inside ConnectToTcpHostAsync on the first
+    // health check, brain up or down (2026-12-25).
+    public static SocketsHttpHandler CreateHandler() => new()
+    {
+        UseProxy = false,
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+    };
 
     public sealed record Status(bool Reachable, string State, bool AsrReady, string Detail);
     public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error);

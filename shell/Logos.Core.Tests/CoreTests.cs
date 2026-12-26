@@ -171,6 +171,19 @@ public class InsertionTests
     }
 }
 
+public class BrainClientTests
+{
+    [Fact]
+    public void HandlerNeverUsesProxyAndBoundsConnect()
+    {
+        // brain is loopback-only; proxy auto-detection in the default
+        // handler crashed the shell on the lenovo (2026-12-25).
+        using var handler = BrainClient.CreateHandler();
+        Assert.False(handler.UseProxy);
+        Assert.Equal(TimeSpan.FromSeconds(5), handler.ConnectTimeout);
+    }
+}
+
 public class SettingsTests
 {
     [Fact]
