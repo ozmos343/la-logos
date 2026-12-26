@@ -19,6 +19,10 @@ import (
 // candidate: a named path that is wrong must fail
 // loudly, not silently fall through to another script.
 func workerCandidates(explicit, exeDir, cwd, home string) []string {
+	return workerCandidatesNamed("parakeet_worker.py", explicit, exeDir, cwd, home)
+}
+
+func workerCandidatesNamed(script, explicit, exeDir, cwd, home string) []string {
 	if explicit != "" {
 		return []string{explicit}
 	}
@@ -32,18 +36,18 @@ func workerCandidates(explicit, exeDir, cwd, home string) []string {
 		out = append(out, p)
 	}
 	if exeDir != "" {
-		add(filepath.Join(exeDir, "asr", "parakeet_worker.py"))
-		add(filepath.Join(exeDir, "..", "asr", "parakeet_worker.py"))
-		add(filepath.Join(exeDir, "..", "..", "asr", "parakeet_worker.py"))
+		add(filepath.Join(exeDir, "asr", script))
+		add(filepath.Join(exeDir, "..", "asr", script))
+		add(filepath.Join(exeDir, "..", "..", "asr", script))
 	}
 	if cwd != "" {
-		add(filepath.Join(cwd, "asr", "parakeet_worker.py"))
+		add(filepath.Join(cwd, "asr", script))
 	}
 	if home != "" {
 		add(filepath.Join(home, "Documents", "la-logos",
-			"asr", "parakeet_worker.py"))
+			"asr", script))
 		add(filepath.Join(home, "Documents", "la-logos-eval",
-			"asr", "parakeet_worker.py"))
+			"asr", script))
 	}
 	return out
 }
@@ -55,13 +59,17 @@ func workerCandidates(explicit, exeDir, cwd, home string) []string {
 // the embedded copy is. Returns the script path and
 // the searched list for /status when resolution fails.
 func resolveWorkerScript(explicit, dataDir string) (string, []string, error) {
+	return resolveWorkerScriptNamed("parakeet_worker.py", asr.EmbeddedWorker, explicit, dataDir)
+}
+
+func resolveWorkerScriptNamed(script string, embedded []byte, explicit, dataDir string) (string, []string, error) {
 	exeDir := ""
 	if exe, err := os.Executable(); err == nil {
 		exeDir = filepath.Dir(exe)
 	}
 	cwd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
-	candidates := workerCandidates(explicit, exeDir, cwd, home)
+	candidates := workerCandidatesNamed(script, explicit, exeDir, cwd, home)
 	for _, c := range candidates {
 		if st, err := os.Stat(c); err == nil && !st.IsDir() {
 			return c, candidates, nil
@@ -71,10 +79,10 @@ func resolveWorkerScript(explicit, dataDir string) (string, []string, error) {
 		return "", candidates, fmt.Errorf(
 			"asr worker not found at -asr-worker %s", explicit)
 	}
-	extracted := filepath.Join(dataDir, "asr", "parakeet_worker.py")
-	if err := extractEmbeddedWorker(extracted); err != nil {
+	extracted := filepath.Join(dataDir, "asr", script)
+	if err := extractEmbedded(extracted, embedded); err != nil {
 		return "", candidates, fmt.Errorf(
-			"asr/parakeet_worker.py not found (searched %s) "+
+			"asr/"+script+" not found (searched %s) "+
 				"and embedded copy could not be extracted "+
 				"to %s: %v",
 			strings.Join(candidates, ", "), extracted, err)
@@ -83,12 +91,16 @@ func resolveWorkerScript(explicit, dataDir string) (string, []string, error) {
 }
 
 func extractEmbeddedWorker(path string) error {
+	return extractEmbedded(path, asr.EmbeddedWorker)
+}
+
+func extractEmbedded(path string, embedded []byte) error {
 	if existing, err := os.ReadFile(path); err == nil &&
-		bytes.Equal(existing, asr.EmbeddedWorker) {
+		bytes.Equal(existing, embedded) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, asr.EmbeddedWorker, 0o644)
+	return os.WriteFile(path, embedded, 0o644)
 }

@@ -29,7 +29,10 @@ public sealed class BrainClient
     };
 
     public sealed record Status(bool Reachable, string State, bool AsrReady, string Detail);
-    public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error, string ErrorCode = "");
+    // Pipeline/Insert ride the brain's pipeline definition:
+    // overlay-sink pipelines return Insert=false and the
+    // module renders instead of inserting.
+    public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error, string ErrorCode = "", string Pipeline = "dictation", bool Insert = true);
 
     public async Task<Status> GetStatusAsync()
     {
@@ -53,21 +56,21 @@ public sealed class BrainClient
         }
     }
 
-    public async Task<bool> StartAsync(string mode, string targetApp)
+    public async Task<bool> StartAsync(string mode, string targetApp, string pipeline = "dictation")
     {
-        var json = JsonSerializer.Serialize(new { mode, target_app = targetApp ?? "" });
+        var json = JsonSerializer.Serialize(new { mode, target_app = targetApp ?? "", pipeline });
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.start", content);
+        using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".start", content);
         return resp.IsSuccessStatusCode;
     }
 
-    public async Task<StopResult> StopAsync(byte[] wav)
+    public async Task<StopResult> StopAsync(byte[] wav, string pipeline = "dictation")
     {
         try
         {
             using var content = new ByteArrayContent(wav);
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.stop", content);
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".stop", content);
             var body = await resp.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
@@ -89,7 +92,11 @@ public sealed class BrainClient
                 GetString(root, "raw_text"),
                 GetString(root, "take_id"),
                 root.TryGetProperty("decode_ms", out var ms) && ms.TryGetInt64(out var v) ? v : 0,
-                "");
+                "",
+                "",
+                GetString(root, "pipeline") is { Length: > 0 } pl ? pl : pipeline,
+                !root.TryGetProperty("insert", out var ins)
+                    || ins.ValueKind != JsonValueKind.False);
         }
         catch (Exception ex)
         {
@@ -102,7 +109,7 @@ public sealed class BrainClient
     // order is stream order), done line closes. segment
     // text carries trailing space except the last.
     public async Task<StopResult> StopChunkedAsync(
-        byte[] wav, Func<string, Task> onSegment)
+        byte[] wav, Func<string, Task> onSegment, string pipeline = "dictation")
     {
         try
         {
@@ -111,7 +118,7 @@ public sealed class BrainClient
                 new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
             using var request = new HttpRequestMessage(
                 HttpMethod.Post,
-                BaseUrl + "/commands/dictation.stop?chunked=1")
+                BaseUrl + "/commands/" + pipeline + ".stop?chunked=1")
                 { Content = content };
             using var resp = await _http.SendAsync(request,
                 HttpCompletionOption.ResponseHeadersRead);
@@ -162,12 +169,12 @@ public sealed class BrainClient
         }
     }
 
-    public async Task CancelAsync()
+    public async Task CancelAsync(string pipeline = "dictation")
     {
         try
         {
             using var content = new StringContent("", Encoding.UTF8, "application/json");
-            using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.cancel", content);
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".cancel", content);
         }
         catch
         {
@@ -175,13 +182,13 @@ public sealed class BrainClient
         }
     }
 
-    public async Task<string> PreviewAsync(byte[] wavWindow)
+    public async Task<string> PreviewAsync(byte[] wavWindow, string pipeline = "dictation")
     {
         try
         {
             using var content = new ByteArrayContent(wavWindow);
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.preview", content);
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".preview", content);
             if (!resp.IsSuccessStatusCode) return null;
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
             return GetString(doc.RootElement, "text");

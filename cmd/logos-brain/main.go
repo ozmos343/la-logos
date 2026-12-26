@@ -29,6 +29,8 @@ func main() {
 	python := flag.String("python", "python3", "python interpreter for the asr worker")
 	threads := flag.Int("threads", 4, "asr inference threads (4 measured faster than 6 on the lenovo)")
 	fakeText := flag.String("fake-asr", "", "scripted transcript for every take; for trying the shell without a model")
+	phonemeDir := flag.String("phoneme-model-dir", "", "zipa phoneme model dir (model.int8.onnx + tokens.txt); empty = phoneme pipelines unavailable")
+	phonemeThreads := flag.Int("phoneme-threads", 2, "zipa inference threads (bench eval/phoneme-report.md: start 2)")
 	flag.Parse()
 
 	host, _, err := net.SplitHostPort(*addr)
@@ -84,6 +86,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// phoneme model registers under its pipeline model
+	// name when wired; absent, phoneme/ipa-words stay
+	// defined-but-unavailable and fail loud at start.
+	if *phonemeDir != "" {
+		if zipa := buildZipaRecognizer(*phonemeDir, py, *phonemeThreads, dir); zipa != nil {
+			defer zipa.Close()
+			srv.RegisterModel("zipa", zipa)
+			log.Printf("phoneme model registered (zipa, %s)", *phonemeDir)
+		}
+	}
 
 	ready, state := recognizer.Ready()
 	log.Printf("logos-brain on http://%s data=%s asr_ready=%v (%s)", *addr, dir, ready, state)
@@ -132,6 +144,27 @@ func buildRecognizer(fakeText, modelDir, worker, python string, threads int, dat
 		// fail loudly until the worker is fixed and the brain restarted.
 		log.Printf("asr worker failed to start: %v", err)
 		return asr.Unavailable{Reason: strings.TrimSpace(err.Error())}
+	}
+	return w
+}
+
+// buildZipaRecognizer starts the resident phoneme worker.
+// failure is loud in the log and leaves phoneme pipelines
+// unavailable; dictation never depends on it.
+func buildZipaRecognizer(modelDir, python string, threads int, dataDir string) asr.Recognizer {
+	script, searched, err := resolveWorkerScriptNamed(
+		"zipa_worker.py", asr.EmbeddedZipaWorker, "", dataDir)
+	if err != nil {
+		log.Printf("zipa worker script: %v (searched %s)", err, strings.Join(searched, ", "))
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	w, err := asr.StartWorker(ctx, python, script,
+		"--model-dir", modelDir, "--threads", fmt.Sprint(threads))
+	if err != nil {
+		log.Printf("zipa worker failed to start: %v", err)
+		return nil
 	}
 	return w
 }

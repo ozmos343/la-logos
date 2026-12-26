@@ -61,9 +61,13 @@ reference assembly never ships in the artifact.
 
 ## commands
 
-dictation is commands in the deck registry, declared by the module:
-`logos.hold` (the hold-bind slug), `logos.toggle`,
-`logos.cancel`, `logos.status` — deck command ids carry the
+la.logos is a voice-to-text pipeline host (oz 2026-12-26): a
+pipeline is a definition — model + named processor stages
+(text-in/text-out) + sink — and a keybind selects a pipeline by
+naming its hold command. declared module commands: one hold
+command per pipeline (`logos.hold` dictation, `logos.phoneme`,
+`logos.ipa-words`) plus `logos.toggle`, `logos.cancel`,
+`logos.status` — deck command ids carry the
 module prefix (`logos.`); host refuses the generation otherwise — palette and cheatsheet
 presence, dispatch through the module. the caps gestures below are
 the primary surface; they drive the brain endpoints directly:
@@ -74,6 +78,22 @@ the primary surface; they drive the brain endpoints directly:
 | `dictation.stop` | `POST /commands/dictation.stop` | the take's wav (16khz mono 16-bit) | `{"text","raw_text","cleanup_path","decode_ms","take_id"}` — insert `text` |
 | `dictation.cancel` | `POST /commands/dictation.cancel` | — | `{"state":"idle","discarded":true}` |
 | `dictation.preview` | `POST /commands/dictation.preview` | wav of the last <=12s window | `{"text","provisional":true}`; nothing stored |
+
+every pipeline gets the same quartet: `POST
+/commands/{pipeline}.start|stop|cancel|preview`, dispatched
+through the pipeline registry (unknown pipeline/verb 404,
+unavailable pipeline 503 with reason). `GET /pipelines` lists
+definitions (model, stages, sink, insert, available), `GET
+/processors` lists stages. stop/preview responses carry
+`pipeline`, `sink`, `insert`, and per-stage `stages`; take
+records carry `pipeline_id` + `stage_outputs`. dictation
+(parakeet → cleanup → glossary → lowercase → divergence, sink
+insert) is the default and preserves pre-pipeline behavior
+exactly. phoneme (zipa → ipa, sink overlay) and ipa-words
+(zipa → ipa → nearest english words, sink overlay) insert
+nothing; bench passed 2026-12-26 (zipa int8 70.7mb, 12s window
+~1.5s on the slow vm, est 0.2-0.4s lenovo; `eval/phoneme-report.md`);
+wired via `[logos] phoneme_model_dir`, unavailable until set.
 
 stop with asr down returns 502 with a `take_id`: the audio is kept in
 the take record, nothing is silently lost, and the module says so
@@ -134,7 +154,8 @@ no tray icon, no settings window of its own.
 
 ## state and history (brain)
 
-- `GET /status` — `state` (idle/recording), `asr_ready`, glossary version.
+- `GET /status` — `state` (idle/recording), `asr_ready`, glossary
+  version, pipeline definitions, processor stages.
 - `GET /takes?limit=N`, `GET /takes/{id}` — take history, newest first.
   raw and cleaned text, cleanup path, glossary version, audio reference.
 - `POST /takes/{id}/pin` `{"pinned":true}` — keep audio past 7 days.

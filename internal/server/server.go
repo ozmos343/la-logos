@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/casuconsulto/la-logos/internal/asr"
+	"github.com/casuconsulto/la-logos/internal/pipeline"
 	"github.com/casuconsulto/la-logos/internal/store"
 )
 
@@ -33,18 +34,36 @@ type Command struct {
 	Path        string `json:"path"`
 }
 
-// Commands is the registry the shell's keybind map and palette read.
-var Commands = []Command{
-	{"dictation.start", "start a take (press edge)", "POST", "/commands/dictation.start"},
-	{"dictation.stop", "stop the take, transcribe, clean, return text to insert (release edge)", "POST", "/commands/dictation.stop"},
-	{"dictation.cancel", "discard the current take (esc)", "POST", "/commands/dictation.cancel"},
-	{"dictation.preview", "provisional transcript of the last <=12s window, nothing stored", "POST", "/commands/dictation.preview"},
+// CommandsFor builds the command registry from pipeline
+// definitions: one start/stop/cancel/preview quartet per
+// pipeline, so a keybind selects a pipeline by naming its
+// commands. dictation.* is the default pipeline's quartet,
+// unchanged from the pre-pipeline surface.
+func CommandsFor(defs []pipeline.Definition) []Command {
+	var out []Command
+	for _, def := range defs {
+		base := "/commands/" + def.ID
+		out = append(out,
+			Command{def.ID + ".start", "start a " + def.ID + " take (press edge)", "POST", base + ".start"},
+			Command{def.ID + ".stop", "stop the " + def.ID + " take, run its pipeline, return final text (release edge)", "POST", base + ".stop"},
+			Command{def.ID + ".cancel", "discard the current " + def.ID + " take (esc)", "POST", base + ".cancel"},
+			Command{def.ID + ".preview", "provisional " + def.ID + " output of the last <=12s window, nothing stored", "POST", base + ".preview"},
+		)
+	}
+	return out
 }
 
 // Server holds brain state: at most one take recording at a time.
 type Server struct {
 	store *store.Store
 	asr   asr.Recognizer
+	// pipelines is the definition registry; models is the
+	// model dispatch table (model name -> resident
+	// recognizer). models swap by task behind the
+	// recognizer interface; a pipeline whose model is not
+	// registered is unavailable and fails loud at start.
+	pipelines *pipeline.Registry
+	models    map[string]asr.Recognizer
 	// tmpDir holds wav bodies while the recognizer reads them.
 	tmpDir string
 
@@ -56,13 +75,51 @@ type recording struct {
 	startedAt time.Time
 	mode      string
 	targetApp string
+	pipeline  string
 }
 
 func New(st *store.Store, rec asr.Recognizer, tmpDir string) (*Server, error) {
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return nil, err
 	}
-	return &Server{store: st, asr: rec, tmpDir: tmpDir}, nil
+	return &Server{
+		store: st, asr: rec, tmpDir: tmpDir,
+		pipelines: pipeline.DefaultRegistry(),
+		models:    map[string]asr.Recognizer{"parakeet": rec},
+	}, nil
+}
+
+// RegisterModel wires a resident recognizer under a model
+// name and marks every pipeline using it available. this
+// is the model-swap seam: phoneme (zipa) registers here
+// when its bench passes and a model dir is set.
+func (s *Server) RegisterModel(name string, rec asr.Recognizer) {
+	s.mu.Lock()
+	s.models[name] = rec
+	s.mu.Unlock()
+	for _, def := range s.pipelines.List() {
+		if def.Model == name {
+			_ = s.pipelines.SetAvailable(def.ID, true, "")
+		}
+	}
+}
+
+func (s *Server) recognizerFor(def pipeline.Definition) (asr.Recognizer, error) {
+	s.mu.Lock()
+	rec, ok := s.models[def.Model]
+	s.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("pipeline %q model %q not wired: %s", def.ID, def.Model, def.Reason)
+	}
+	return rec, nil
+}
+
+func stageOutputs(res pipeline.Result) []store.StageOutput {
+	out := make([]store.StageOutput, len(res.Stages))
+	for i, st := range res.Stages {
+		out[i] = store.StageOutput{Stage: st.Stage, Text: st.Text, Note: st.Note}
+	}
+	return out
 }
 
 // Handler returns the brain's http routes. The brain binds loopback only;
@@ -72,10 +129,12 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", s.handleStatus)
 	mux.HandleFunc("GET /commands", s.handleCommands)
-	mux.HandleFunc("POST /commands/dictation.start", s.handleStart)
-	mux.HandleFunc("POST /commands/dictation.stop", s.handleStop)
-	mux.HandleFunc("POST /commands/dictation.cancel", s.handleCancel)
-	mux.HandleFunc("POST /commands/dictation.preview", s.handlePreview)
+	mux.HandleFunc("GET /pipelines", s.handlePipelines)
+	mux.HandleFunc("GET /processors", s.handleProcessors)
+	// one generic command route: {pipeline}.start|stop|
+	// cancel|preview. dictation.* resolves through the
+	// same dispatch table as every other pipeline.
+	mux.HandleFunc("POST /commands/{command}", s.handleCommand)
 	mux.HandleFunc("POST /cleanup", s.handleCleanup)
 	mux.HandleFunc("GET /takes", s.handleTakes)
 	mux.HandleFunc("GET /takes/{id}", s.handleTake)
@@ -112,19 +171,58 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"asr_ready":        ready,
 		"asr":              asrState,
 		"glossary_version": version,
+		"pipelines":        s.pipelines.List(),
+		"processors":       s.pipelines.Stages(),
 	})
 }
 
 func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"commands": Commands})
+	writeJSON(w, http.StatusOK, map[string]any{"commands": CommandsFor(s.pipelines.List())})
+}
+
+func (s *Server) handlePipelines(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"pipelines": s.pipelines.List()})
+}
+
+func (s *Server) handleProcessors(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"processors": s.pipelines.Stages()})
+}
+
+// handleCommand dispatches {pipeline}.{verb} through the
+// pipeline registry. unknown pipeline or verb fails loud.
+func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
+	command := r.PathValue("command")
+	id, verb, ok := strings.Cut(command, ".")
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Errorf("unknown command %q", command))
+		return
+	}
+	def, err := s.pipelines.Get(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	switch verb {
+	case "start":
+		s.handleStart(w, r, def)
+	case "stop":
+		s.handleStop(w, r, def)
+	case "cancel":
+		s.handleCancel(w, r, def)
+	case "preview":
+		s.handlePreview(w, r, def)
+	default:
+		writeError(w, http.StatusNotFound, fmt.Errorf("unknown command %q", command))
+	}
 }
 
 type startRequest struct {
 	Mode      string `json:"mode"` // hold | toggle
 	TargetApp string `json:"target_app,omitempty"`
+	Pipeline  string `json:"pipeline,omitempty"`
 }
 
-func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, def pipeline.Definition) {
 	var req startRequest
 	if r.ContentLength > 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -139,17 +237,32 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("mode must be hold or toggle"))
 		return
 	}
+	if req.Pipeline != "" && req.Pipeline != def.ID {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("pipeline %q does not match command pipeline %q", req.Pipeline, def.ID))
+		return
+	}
+	if !def.Available {
+		writeError(w, http.StatusServiceUnavailable, fmt.Errorf("pipeline %q unavailable: %s", def.ID, def.Reason))
+		return
+	}
+	if _, err := s.recognizerFor(def); err != nil {
+		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.recording != nil {
 		writeError(w, http.StatusConflict, fmt.Errorf("a take is already recording"))
 		return
 	}
-	s.recording = &recording{startedAt: time.Now().UTC(), mode: req.Mode, targetApp: req.TargetApp}
-	writeJSON(w, http.StatusOK, map[string]any{"state": "recording", "mode": req.Mode})
+	s.recording = &recording{startedAt: time.Now().UTC(), mode: req.Mode, targetApp: req.TargetApp, pipeline: def.ID}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"state": "recording", "mode": req.Mode,
+		"pipeline": def.ID, "sink": def.Sink, "insert": def.Insert,
+	})
 }
 
-func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request, def pipeline.Definition) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.recording == nil {
@@ -157,7 +270,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recording = nil
-	writeJSON(w, http.StatusOK, map[string]any{"state": "idle", "discarded": true})
+	writeJSON(w, http.StatusOK, map[string]any{"state": "idle", "discarded": true, "pipeline": def.ID})
 }
 
 // readWavBody stores the request's wav body in a temp file for the
@@ -187,13 +300,17 @@ func (s *Server) readWavBody(r *http.Request) (path string, audio []byte, durati
 // handleStop is the release edge: wav in, cleaned text out, take stored.
 // Insertion failure handling is the shell's; the text is in the response
 // and in the take record either way, never silently lost.
-func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, def pipeline.Definition) {
 	s.mu.Lock()
 	rec := s.recording
 	s.recording = nil
 	s.mu.Unlock()
 	if rec == nil {
-		writeError(w, http.StatusConflict, fmt.Errorf("no take is recording; send dictation.start first"))
+		writeError(w, http.StatusConflict, fmt.Errorf("no take is recording; send %s.start first", def.ID))
+		return
+	}
+	if rec.pipeline != def.ID {
+		writeError(w, http.StatusConflict, fmt.Errorf("recording pipeline is %q, stop named %q", rec.pipeline, def.ID))
 		return
 	}
 	path, audio, durationMS, err := s.readWavBody(r)
@@ -216,13 +333,18 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	// bounded segment decodes, then a done line with the joined
 	// text. the module inserts segments in order as they land.
 	if r.URL.Query().Get("chunked") == "1" {
-		s.handleStopChunked(w, r, rec, audio, durationMS)
+		s.handleStopChunked(w, r, rec, def, audio, durationMS)
 		return
 	}
 
+	recog, err := s.recognizerFor(def)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
-	result, err := s.asr.Transcribe(ctx, path)
+	result, err := recog.Transcribe(ctx, path)
 	if errors.Is(err, asr.ErrEmptyTake) {
 		s.saveEmptyTake(w, rec, audio, durationMS)
 		return
@@ -231,7 +353,7 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		// Loud failure, audio kept in the take record so nothing is lost.
 		take, saveErr := s.store.SaveTake(store.Take{
 			StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
-			Mode: rec.mode, TargetApp: rec.targetApp,
+			Mode: rec.mode, TargetApp: rec.targetApp, PipelineID: def.ID,
 			CleanupPath: "asr-failed", DurationMS: durationMS,
 		}, audio)
 		if saveErr != nil {
@@ -245,11 +367,17 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	glossary, version := s.store.Glossary()
-	cleaned, cleanupPath := glossary.Clean(result.Text, "")
+	run, err := s.pipelines.Run(def.ID, result.Text, "", glossary)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	cleaned, cleanupPath := run.Text, run.CleanupPath
 	take, err := s.store.SaveTake(store.Take{
 		StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
-		Mode: rec.mode, TargetApp: rec.targetApp,
-		RawText: result.Text, CleanedText: cleaned, CleanupPath: cleanupPath,
+		Mode: rec.mode, TargetApp: rec.targetApp, PipelineID: def.ID,
+		StageOutputs: stageOutputs(run),
+		RawText:      result.Text, CleanedText: cleaned, CleanupPath: cleanupPath,
 		GlossaryVersion: version, DurationMS: durationMS, ASRDecodeMS: result.DecodeMS,
 	}, audio)
 	if err != nil {
@@ -258,6 +386,10 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"take_id":      take.ID,
+		"pipeline":     def.ID,
+		"sink":         def.Sink,
+		"insert":       def.Insert,
+		"stages":       run.Stages,
 		"text":         cleaned,
 		"raw_text":     result.Text,
 		"cleanup_path": cleanupPath,
@@ -272,7 +404,7 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 // is the joined text, same as the one-block path. a mid-stream asr
 // failure saves what decoded, names the error in a final line, and
 // never pretends the take completed.
-func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *recording, audio []byte, durationMS int64) {
+func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *recording, def pipeline.Definition, audio []byte, durationMS int64) {
 	samples := wavSamples16(audio)
 	segments := splitSegments(samples)
 	flusher, _ := w.(http.Flusher)
@@ -286,10 +418,16 @@ func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *
 		}
 	}
 
+	recog, err := s.recognizerFor(def)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
 	defer cancel()
 	glossary, version := s.store.Glossary()
 	var rawParts, cleanedParts []string
+	stageParts := map[string][]string{}
 	var totalDecodeMS int64
 	var decodeErr error
 	for i, seg := range segments {
@@ -301,14 +439,22 @@ func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *
 		}
 		_, _ = f.Write(segAudio)
 		_ = f.Close()
-		result, err := s.asr.Transcribe(ctx, f.Name())
+		result, err := recog.Transcribe(ctx, f.Name())
 		os.Remove(f.Name())
 		if err != nil {
 			decodeErr = err
 			break
 		}
 		totalDecodeMS += result.DecodeMS
-		cleaned, _ := glossary.Clean(result.Text, "")
+		run, err := s.pipelines.Run(def.ID, result.Text, "", glossary)
+		if err != nil {
+			decodeErr = err
+			break
+		}
+		cleaned := run.Text
+		for _, st := range run.Stages {
+			stageParts[st.Stage] = append(stageParts[st.Stage], strings.TrimSpace(st.Text))
+		}
 		rawParts = append(rawParts, strings.TrimSpace(result.Text))
 		cleanedParts = append(cleanedParts, strings.TrimSpace(cleaned))
 		text := strings.TrimSpace(cleaned)
@@ -317,7 +463,9 @@ func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *
 		}
 		emit(map[string]any{
 			"type": "segment", "index": i, "segments": len(segments),
-			"text": text, "raw_text": result.Text,
+			"pipeline": def.ID, "sink": def.Sink, "insert": def.Insert,
+			"stages": run.Stages,
+			"text":   text, "raw_text": result.Text,
 			"decode_ms": result.DecodeMS,
 		})
 	}
@@ -327,10 +475,17 @@ func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *
 	if decodeErr != nil {
 		cleanupPath = "asr-failed"
 	}
+	var takeStages []store.StageOutput
+	for _, name := range def.Stages {
+		takeStages = append(takeStages, store.StageOutput{
+			Stage: name, Text: strings.Join(nonEmpty(stageParts[name]), " "),
+		})
+	}
 	take, saveErr := s.store.SaveTake(store.Take{
 		StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
-		Mode: rec.mode, TargetApp: rec.targetApp,
-		RawText: rawText, CleanedText: cleanedText, CleanupPath: cleanupPath,
+		Mode: rec.mode, TargetApp: rec.targetApp, PipelineID: def.ID,
+		StageOutputs: takeStages,
+		RawText:      rawText, CleanedText: cleanedText, CleanupPath: cleanupPath,
 		GlossaryVersion: version, DurationMS: durationMS, ASRDecodeMS: totalDecodeMS,
 	}, audio)
 	if saveErr != nil {
@@ -346,6 +501,8 @@ func (s *Server) handleStopChunked(w http.ResponseWriter, r *http.Request, rec *
 	}
 	emit(map[string]any{
 		"type": "done", "take_id": take.ID, "text": cleanedText,
+		"pipeline": def.ID, "sink": def.Sink, "insert": def.Insert,
+		"stages":   takeStages,
 		"raw_text": rawText, "cleanup_path": cleanupPath,
 		"decode_ms": totalDecodeMS, "segments": len(segments),
 	})
@@ -366,7 +523,7 @@ func nonEmpty(parts []string) []string {
 func (s *Server) saveEmptyTake(w http.ResponseWriter, rec *recording, audio []byte, durationMS int64) {
 	take, err := s.store.SaveTake(store.Take{
 		StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
-		Mode: rec.mode, TargetApp: rec.targetApp,
+		Mode: rec.mode, TargetApp: rec.targetApp, PipelineID: rec.pipeline,
 		CleanupPath: "empty-take", DurationMS: durationMS,
 	}, audio)
 	if err != nil {
@@ -382,7 +539,11 @@ func (s *Server) saveEmptyTake(w http.ResponseWriter, rec *recording, audio []by
 // Provisional text, nothing stored, no cleanup beyond the rules pass so
 // the preview reads like the final text will. Cadence is the shell's
 // (every ~2s or on pause; 1s cadence saturates a core, measured).
-func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request, def pipeline.Definition) {
+	if !def.Available {
+		writeError(w, http.StatusServiceUnavailable, fmt.Errorf("pipeline %q unavailable: %s", def.ID, def.Reason))
+		return
+	}
 	path, audio, _, err := s.readWavBody(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -396,9 +557,14 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	recog, err := s.recognizerFor(def)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	result, err := s.asr.Transcribe(ctx, path)
+	result, err := recog.Transcribe(ctx, path)
 	if errors.Is(err, asr.ErrEmptyTake) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"text": "", "raw_text": "", "provisional": true, "decode_ms": 0,
@@ -410,8 +576,17 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	glossary, _ := s.store.Glossary()
+	run, err := s.pipelines.Run(def.ID, result.Text, "", glossary)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"text":        glossary.RulesOnly(result.Text),
+		"pipeline":    def.ID,
+		"sink":        def.Sink,
+		"insert":      def.Insert,
+		"stages":      run.Stages,
+		"text":        run.Text,
 		"raw_text":    result.Text,
 		"provisional": true,
 		"decode_ms":   result.DecodeMS,
@@ -433,9 +608,14 @@ func (s *Server) handleCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	glossary, version := s.store.Glossary()
-	text, path := glossary.Clean(req.Raw, req.LLMOutput)
+	run, err := s.pipelines.Run("dictation", req.Raw, req.LLMOutput, glossary)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"text": text, "cleanup_path": path, "glossary_version": version,
+		"text": run.Text, "cleanup_path": run.CleanupPath, "glossary_version": version,
+		"pipeline": "dictation", "stages": run.Stages,
 	})
 }
 

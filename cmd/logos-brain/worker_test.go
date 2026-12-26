@@ -87,3 +87,16 @@ func TestEmbeddedWorkerMatchesRepoScript(t *testing.T) {
 			"script over the embedded one")
 	}
 }
+
+func TestEmbeddedZipaWorkerMatchesRepoScript(t *testing.T) {
+	repo, err := os.ReadFile(filepath.Join(
+		"..", "..", "asr", "zipa_worker.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(repo) != string(asr.EmbeddedZipaWorker) {
+		t.Fatal("internal/asr/zipa_worker.py drifted " +
+			"from asr/zipa_worker.py; copy the repo " +
+			"script over the embedded one")
+	}
+}

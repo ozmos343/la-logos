@@ -22,7 +22,9 @@ public sealed class HoldEdges
     // prefix "logos." (build 13 shipped dictation.* ids
     // and the generation was refused on device).
     public static readonly string[] CommandIds =
-        { Slug, ToggleId, CancelId, StatusId };
+        Pipelines.All.Select(p => p.CommandId)
+            .Concat(new[] { ToggleId, CancelId, StatusId })
+            .ToArray();
     public const string LegacySlug = "dictation.hold";
     public const string PressAction = "logos-hold";
     public const string ReleaseAction = "logos-hold-release";
@@ -42,12 +44,26 @@ public sealed class HoldEdges
 
     private readonly GestureMachine _gestures;
 
+    // pipeline the current/last take belongs to; a press
+    // edge selects it. dictation until a pipeline bind
+    // says otherwise.
+    public string CurrentPipeline { get; private set; } =
+        Pipelines.DefaultId;
+
     public HoldEdges(GestureMachine gestures)
     {
         _gestures = gestures;
     }
 
     public GestureMachine Gestures => _gestures;
+
+    // palette/toggle selection: same rule as a press edge,
+    // never switches pipeline mid-take.
+    public void SelectPipeline(string pipelineId)
+    {
+        if (!_gestures.Recording)
+            CurrentPipeline = Pipelines.Get(pipelineId).PipelineId;
+    }
 
     // conditional esc is armed exactly while a take is
     // recording: esc cancels the take and never reaches
@@ -63,15 +79,25 @@ public sealed class HoldEdges
     // commands), else the gesture actions to execute.
     public GestureAction? Dispatch(string action, long nowMs)
     {
-        switch (action)
+        // dispatch table over pipeline definitions: every
+        // pipeline's press/release/esc/enter family routes
+        // here; a new pipeline is a table row, not a case.
+        if (!Pipelines.TryResolveAction(
+                action, out var pipeline, out var edge))
+            return null;
+        switch (edge)
         {
-            case PressAction:
+            case "press":
+                // press selects the pipeline, unless a take
+                // is already recording under another one.
+                if (!_gestures.Recording)
+                    CurrentPipeline = pipeline.PipelineId;
                 return _gestures.CapsDown(nowMs);
-            case ReleaseAction:
+            case "release":
                 return _gestures.CapsUp(nowMs);
-            case EscAction:
+            case "esc":
                 return _gestures.EscDown(nowMs);
-            case EnterAction:
+            case "enter":
                 return _gestures.EnterDown(nowMs);
             default:
                 return null;
@@ -110,5 +136,7 @@ public static class BrainDependency
         "-model-dir", "{ini:logos.model_dir=}",
         "-python", "{ini:logos.python=python}",
         "-threads", "4",
+        "-phoneme-model-dir",
+        "{ini:logos.phoneme_model_dir=}",
     };
 }

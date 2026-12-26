@@ -23,22 +23,34 @@ import (
 // AudioRetention is how long unpinned take audio is kept.
 const AudioRetention = 7 * 24 * time.Hour
 
+// StageOutput is one processor stage's output on a take
+// (pipeline model, oz 2026-12-26). duplicated from
+// internal/pipeline to keep store dependency-free of it;
+// json shape is the contract.
+type StageOutput struct {
+	Stage string `json:"stage"`
+	Text  string `json:"text"`
+	Note  string `json:"note,omitempty"`
+}
+
 // Take is one dictation record. RawText is always kept alongside the
 // cleaned text; cleanup is a view, not a replacement.
 type Take struct {
-	ID              string    `json:"id"`
-	StartedAt       time.Time `json:"started_at"`
-	StoppedAt       time.Time `json:"stopped_at"`
-	Mode            string    `json:"mode"` // hold | toggle
-	TargetApp       string    `json:"target_app,omitempty"`
-	RawText         string    `json:"raw_text"`
-	CleanedText     string    `json:"cleaned_text"`
-	CleanupPath     string    `json:"cleanup_path"`
-	GlossaryVersion int       `json:"glossary_version"`
-	AudioFile       string    `json:"audio_file,omitempty"` // basename under audio/, empty once swept
-	AudioPinned     bool      `json:"audio_pinned"`
-	DurationMS      int64     `json:"duration_ms,omitempty"`
-	ASRDecodeMS     int64     `json:"asr_decode_ms,omitempty"`
+	ID              string        `json:"id"`
+	PipelineID      string        `json:"pipeline_id,omitempty"`
+	StageOutputs    []StageOutput `json:"stage_outputs,omitempty"`
+	StartedAt       time.Time     `json:"started_at"`
+	StoppedAt       time.Time     `json:"stopped_at"`
+	Mode            string        `json:"mode"` // hold | toggle
+	TargetApp       string        `json:"target_app,omitempty"`
+	RawText         string        `json:"raw_text"`
+	CleanedText     string        `json:"cleaned_text"`
+	CleanupPath     string        `json:"cleanup_path"`
+	GlossaryVersion int           `json:"glossary_version"`
+	AudioFile       string        `json:"audio_file,omitempty"` // basename under audio/, empty once swept
+	AudioPinned     bool          `json:"audio_pinned"`
+	DurationMS      int64         `json:"duration_ms,omitempty"`
+	ASRDecodeMS     int64         `json:"asr_decode_ms,omitempty"`
 }
 
 // Proposal is a glossary addition waiting for oz's approval. Corrections

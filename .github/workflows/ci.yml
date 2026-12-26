@@ -68,6 +68,7 @@ jobs:
           Copy-Item publish/brain/logos-brain.exe publish/module/logos-brain.exe
           New-Item -ItemType Directory -Force publish/module/asr | Out-Null
           Copy-Item asr/parakeet_worker.py publish/module/asr/parakeet_worker.py
+          Copy-Item asr/zipa_worker.py publish/module/asr/zipa_worker.py
           Get-ChildItem publish/module -Recurse -File | ForEach-Object {
             Write-Host ("  {0} {1:N0} bytes" -f $_.FullName, $_.Length)
           }

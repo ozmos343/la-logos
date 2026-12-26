@@ -438,3 +438,53 @@ public class BrainDependencyTests
             BrainDependency.Args);
     }
 }
+
+public class PipelineTests
+{
+    [Fact]
+    public void DictationKeepsShippedActionFamily()
+    {
+        var d = Pipelines.Get("dictation");
+        Assert.Equal("logos.hold", d.CommandId);
+        Assert.Equal("logos-hold", d.PressAction);
+        Assert.Equal("logos-hold-release", d.ReleaseAction);
+        Assert.True(d.Insert);
+        var p = Pipelines.Get("phoneme");
+        Assert.Equal("logos.phoneme", p.CommandId);
+        Assert.Equal("logos-phoneme", p.PressAction);
+        Assert.False(p.Insert);
+    }
+
+    [Fact]
+    public void PressEdgeSelectsPipeline()
+    {
+        var edges = new HoldEdges(new GestureMachine());
+        Assert.Equal("dictation", edges.CurrentPipeline);
+        edges.Dispatch("logos-phoneme", 0);
+        Assert.Equal("phoneme", edges.CurrentPipeline);
+        Assert.True(edges.Gestures.Recording);
+        // mid-take press of another pipeline does not switch
+        edges.Dispatch("logos-hold", 100);
+        Assert.Equal("phoneme", edges.CurrentPipeline);
+        edges.Dispatch("logos-phoneme-esc", 200);
+        Assert.False(edges.Gestures.Recording);
+    }
+
+    [Fact]
+    public void UnknownPipelineFailsLoud()
+    {
+        Assert.Throws<InvalidOperationException>(
+            () => Pipelines.Get("nope"));
+        Assert.False(Pipelines.TryResolveAction(
+            "logos-nope", out _, out _));
+    }
+
+    [Fact]
+    public void EveryPipelineCommandCarriesPrefix()
+    {
+        foreach (var p in Pipelines.All)
+            Assert.StartsWith("logos.", p.CommandId);
+        Assert.Contains("logos.phoneme", HoldEdges.CommandIds);
+        Assert.Contains("logos.ipa-words", HoldEdges.CommandIds);
+    }
+}

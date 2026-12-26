@@ -49,28 +49,31 @@ namespace CasuDeck.LaLogos
         // module.json; bump both together.
         public int ContractVersion => 16;
 
+        // one hold command per pipeline (keybind selects
+        // pipeline) plus toggle/cancel/status. built from
+        // the Pipelines dispatch table: a new pipeline is
+        // a table row in Logos.Core, not a case here.
         public IReadOnlyList<ModuleCommandDescriptor>
-            Commands { get; } = new[]
+            Commands { get; } = BuildCommands();
+
+        private static ModuleCommandDescriptor[]
+            BuildCommands()
         {
-            new ModuleCommandDescriptor
+            var list =
+                new List<ModuleCommandDescriptor>();
+            foreach (var pipeline in Pipelines.All)
             {
-                // the hold-bind slug: [keys]
-                // logos.hold=hold-capslock (seeded on
-                // first activate when unbound). press and
-                // release dispatch logos-hold /
-                // logos-hold-release; conditional esc
-                // dispatches logos-hold-esc while armed.
-                Id = HoldEdges.Slug,
-                Module = "logos",
-                Title = "hold caps dictation",
-                Description =
-                    "caps push-to-talk / tap toggle " +
-                    "(hold bind; palette use is toggle)",
-                Action = HoldEdges.PressAction,
-                Keywords =
-                    "dictation dictate hold caps record mic",
-            },
-            new ModuleCommandDescriptor
+                list.Add(new ModuleCommandDescriptor
+                {
+                    Id = pipeline.CommandId,
+                    Module = "logos",
+                    Title = pipeline.Title,
+                    Description = pipeline.Description,
+                    Action = pipeline.PressAction,
+                    Keywords = pipeline.Keywords,
+                });
+            }
+            list.Add(new ModuleCommandDescriptor
             {
                 Id = HoldEdges.ToggleId,
                 Module = "logos",
@@ -80,8 +83,8 @@ namespace CasuDeck.LaLogos
                 Action = "logos-toggle",
                 Keywords =
                     "dictation dictate toggle record mic",
-            },
-            new ModuleCommandDescriptor
+            });
+            list.Add(new ModuleCommandDescriptor
             {
                 Id = HoldEdges.CancelId,
                 Module = "logos",
@@ -91,8 +94,8 @@ namespace CasuDeck.LaLogos
                 Action = "logos-cancel",
                 Keywords =
                     "dictation dictate cancel discard stop",
-            },
-            new ModuleCommandDescriptor
+            });
+            list.Add(new ModuleCommandDescriptor
             {
                 Id = HoldEdges.StatusId,
                 Module = "logos",
@@ -102,8 +105,9 @@ namespace CasuDeck.LaLogos
                 Action = "logos-status",
                 Keywords =
                     "dictation dictate status brain health",
-            },
-        };
+            });
+            return list.ToArray();
+        }
 
         public IReadOnlyList<ModuleSettingsRowDescriptor>
             SettingsRows { get; } = new[]
@@ -172,6 +176,20 @@ namespace CasuDeck.LaLogos
             new ModuleSettingsRowDescriptor
             {
                 Section = LogosSettings.Section,
+                Key = "phoneme_model_dir",
+                Label = "phoneme model directory",
+                Group = "logos",
+                Kind = "text",
+                Default = "",
+                Help = "zipa phoneme model directory " +
+                    "(model.int8.onnx + tokens.txt) for " +
+                    "the phoneme/ipa-words pipelines; " +
+                    "empty means those pipelines are " +
+                    "unavailable; applies on brain restart",
+            },
+            new ModuleSettingsRowDescriptor
+            {
+                Section = LogosSettings.Section,
                 Key = "python",
                 Label = "python",
                 Group = "logos",
@@ -228,6 +246,8 @@ namespace CasuDeck.LaLogos
         private Dispatcher? _dispatcher;
 
         private bool _capturingTake;
+        private string _takePipeline =
+            Pipelines.DefaultId;
         private string _previewHeld = "";
         private double _peak;
         private DateTime _takeStartedUtc;
@@ -407,6 +427,17 @@ namespace CasuDeck.LaLogos
             if (_host == null || !_active || _drained)
                 throw new InvalidOperationException(
                     "la.logos generation not active");
+            // per-pipeline toggle actions select their
+            // pipeline, then drive the same gesture machine.
+            if (Pipelines.TryResolveAction(
+                    action, out var togglePipeline,
+                    out var toggleEdge)
+                && toggleEdge == "toggle")
+            {
+                _edges?.SelectPipeline(
+                    togglePipeline.PipelineId);
+                return Toggle();
+            }
             var edge = _edges?.Dispatch(action, NowMs());
             if (edge.HasValue)
             {
@@ -434,6 +465,7 @@ namespace CasuDeck.LaLogos
         private string StatusText()
         {
             return _brainStatus + "\n" +
+                "pipeline: " + _takePipeline + "\n" +
                 "gesture: " + _gestures.State +
                 (_capturingTake ? ", capturing" : "") +
                 "\nmic: " + (_micOk ? "up" : "down") +
@@ -519,7 +551,7 @@ namespace CasuDeck.LaLogos
             if (_capturingTake)
             {
                 _capturingTake = false;
-                _ = _brain.CancelAsync();
+                _ = _brain.CancelAsync(_takePipeline);
             }
             if (_mic != null)
             {
@@ -570,7 +602,13 @@ namespace CasuDeck.LaLogos
         {
             if (_host == null || armed == _escArmed) return;
             _escArmed = armed;
-            _host.SetHoldEscArmed(HoldEdges.Slug, armed);
+            // arm esc on the running pipeline's hold slug;
+            // disarm everywhere so no swallow outlives it.
+            foreach (var pipeline in Pipelines.All)
+                _host.SetHoldEscArmed(
+                    pipeline.CommandId,
+                    armed && pipeline.PipelineId
+                        == _takePipeline);
         }
 
         private void OnTick(object? sender, EventArgs e)
@@ -792,7 +830,7 @@ namespace CasuDeck.LaLogos
             if (action.HasFlag(GestureAction.CancelTake))
             {
                 _capturingTake = false;
-                _ = _brain.CancelAsync();
+                _ = _brain.CancelAsync(_takePipeline);
             }
             if (action.HasFlag(GestureAction.StopTake))
                 _ = StopTakeAsync(
@@ -803,6 +841,8 @@ namespace CasuDeck.LaLogos
 
         private void StartTake()
         {
+            _takePipeline = _edges?.CurrentPipeline
+                ?? Pipelines.DefaultId;
             _take.Begin(_preRoll.Snapshot());
             _capturingTake = true;
             _takeStartedUtc = DateTime.UtcNow;
@@ -813,13 +853,15 @@ namespace CasuDeck.LaLogos
                 // press edge is dictation.start per
                 // contract; hold-vs-tap resolves after, so
                 // mode is recorded as hold.
-                if (!await brain.StartAsync("hold", target)
+                if (!await brain.StartAsync(
+                        "hold", target, _takePipeline)
                     && !_drained)
                 {
                     Post(() => Toast(
                         "la.logos: brain did not accept " +
                         "the take",
-                        "dictation.start failed — is the " +
+                        _takePipeline + ".start failed — " +
+                        "is the " +
                         "brain up? " + _brainStatus,
                         error: true));
                 }
@@ -833,7 +875,7 @@ namespace CasuDeck.LaLogos
                 || _take.TooShort)
                 return;
             var text = await _brain.PreviewAsync(
-                _take.WindowWav(12));
+                _take.WindowWav(12), _takePipeline);
             if (text != null && _capturingTake
                 && !_drained)
             {
@@ -844,6 +886,21 @@ namespace CasuDeck.LaLogos
                     _previewHeld, text);
                 _overlay.SetPreview(_previewHeld);
             }
+        }
+
+        private void ScheduleOverlayHide()
+        {
+            var timer = new DispatcherTimer(
+                TimeSpan.FromSeconds(4),
+                DispatcherPriority.Normal,
+                (s, e) =>
+                {
+                    ((DispatcherTimer)s).Stop();
+                    if (!_capturingTake) _overlay?.Hide();
+                },
+                _dispatcher
+                    ?? Dispatcher.CurrentDispatcher);
+            timer.Start();
         }
 
         private async Task StopTakeAsync(bool sendEnter)
@@ -862,7 +919,7 @@ namespace CasuDeck.LaLogos
                     "s held");
                 _overlay?.Hide();
                 UpdateChip();
-                _ = _brain.CancelAsync();
+                _ = _brain.CancelAsync(_takePipeline);
                 // a multi-second hold capturing nothing is a
                 // dead mic, not a short take: name it, never
                 // blame the hold (oz 2026-12-26).
@@ -889,10 +946,11 @@ namespace CasuDeck.LaLogos
                 _overlay.SetStatus("◐ transcribing");
                 _overlay.ShowOverlay();
             }
+            var pipeline = Pipelines.Get(_takePipeline);
             BrainClient.StopResult result;
             var insertedAny = false;
             string insertError = null;
-            if (_settings.ChunkedDecode)
+            if (_settings.ChunkedDecode && pipeline.Insert)
             {
                 result = await _brain.StopChunkedAsync(wav,
                     async segment =>
@@ -901,13 +959,15 @@ namespace CasuDeck.LaLogos
                         var ins = await Inserter.InsertAsync(segment);
                         if (ins.Ok) insertedAny = true;
                         else insertError = ins.Error;
-                    });
+                    }, _takePipeline);
             }
             else
             {
-                result = await _brain.StopAsync(wav);
+                result = await _brain.StopAsync(
+                    wav, _takePipeline);
             }
-            _overlay?.Hide();
+            if (pipeline.Insert)
+                _overlay?.Hide();
             UpdateChip();
             if (_drained)
             {
@@ -943,7 +1003,7 @@ namespace CasuDeck.LaLogos
                     error: true);
                 return;
             }
-            if (_settings.ChunkedDecode)
+            if (_settings.ChunkedDecode && pipeline.Insert)
             {
                 // segments already inserted in stream order;
                 // enter (if this take was enter-ended) fires
@@ -959,6 +1019,21 @@ namespace CasuDeck.LaLogos
                 }
                 if (sendEnter && insertedAny)
                     Native.SendEnter();
+                return;
+            }
+            if (!pipeline.Insert || !result.Insert)
+            {
+                // overlay sink: final stage output stays in
+                // the overlay, nothing inserted anywhere.
+                if (_overlay != null
+                    && _settings.OverlayEnabled)
+                {
+                    _overlay.SetStatus(
+                        "● " + pipeline.PipelineId);
+                    _overlay.SetPreview(result.Text);
+                    _overlay.ShowOverlay();
+                    ScheduleOverlayHide();
+                }
                 return;
             }
             if (string.IsNullOrEmpty(result.Text)) return;

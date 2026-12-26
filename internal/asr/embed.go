@@ -14,3 +14,10 @@ import _ "embed"
 //
 //go:embed parakeet_worker.py
 var EmbeddedWorker []byte
+
+// EmbeddedZipaWorker is the phoneme worker script, same
+// extraction story as EmbeddedWorker. Keep byte-identical
+// with asr/zipa_worker.py.
+//
+//go:embed zipa_worker.py
+var EmbeddedZipaWorker []byte

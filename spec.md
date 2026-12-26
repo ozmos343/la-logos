@@ -59,6 +59,9 @@ whichever pipeline the bind names.
   ipa → overlay only, nothing inserted anywhere. live phoneme stream
   as oz speaks, bacalima-shaped but realtime. pure toy; model choice
   needs a bench (size/latency/resident cost beside parakeet) before build.
+  pipeline host built 2026-12-26: registry, stages, per-pipeline
+  commands, take stage outputs; phoneme/ipa-words defined and
+  bench passed, wired via `[logos] phoneme_model_dir`.
 - ipa→words (alternate): phoneme model → ipa → nearest-english-words
   processor → overlay. the madness is the point; no accuracy claim.
 - processors compose freely: any stage's text output is the next
