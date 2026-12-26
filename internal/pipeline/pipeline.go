@@ -26,7 +26,9 @@ const (
 	// inserts at the cursor on release (dictation).
 	SinkInsert Sink = "insert"
 	// SinkOverlay renders in the overlay only; nothing is
-	// inserted anywhere (phoneme toy).
+	// inserted anywhere. no built-in pipeline uses it
+	// since oz 2026-12-26 (phoneme inserts like regular
+	// transcription); kept for future overlay-only toys.
 	SinkOverlay Sink = "overlay"
 )
 
@@ -318,19 +320,19 @@ func DefaultRegistry() *Registry {
 		},
 		{
 			ID:          "phoneme",
-			Description: "live ipa phoneme stream in the overlay, nothing inserted (toy)",
+			Description: "live ipa phoneme stream in the overlay, phonemes insert at cursor on release (toy)",
 			Model:       "zipa",
 			Stages:      []string{StageIPA},
-			Sink:        SinkOverlay,
+			Sink:        SinkInsert,
 			Available:   false,
 			Reason:      "phoneme model dir not set: set [logos] phoneme_model_dir (zipa bench passed, eval/phoneme-report.md)",
 		},
 		{
 			ID:          "ipa-words",
-			Description: "phoneme model -> ipa -> nearest english words in the overlay",
+			Description: "phoneme model -> ipa -> nearest english words, insert at cursor on release",
 			Model:       "zipa",
 			Stages:      []string{StageIPA, StageIPAWords},
-			Sink:        SinkOverlay,
+			Sink:        SinkInsert,
 			Available:   false,
 			Reason:      "phoneme model dir not set: set [logos] phoneme_model_dir (zipa bench passed, eval/phoneme-report.md)",
 		},

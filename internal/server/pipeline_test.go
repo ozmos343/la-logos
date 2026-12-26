@@ -24,7 +24,7 @@ func TestPipelineEndpoints(t *testing.T) {
 		t.Fatalf("dictation def: %v", dict)
 	}
 	phon := pipes[2].(map[string]any)
-	if phon["id"] != "phoneme" || phon["insert"] != false || phon["sink"] != "overlay" {
+	if phon["id"] != "phoneme" || phon["insert"] != true || phon["sink"] != "insert" {
 		t.Fatalf("phoneme def: %v", phon)
 	}
 	_, out = do(t, h, "GET", "/processors", nil)
@@ -52,7 +52,8 @@ func TestUnavailablePipelineFailsLoud(t *testing.T) {
 }
 
 // registering a zipa recognizer makes phoneme + ipa-words
-// available; overlay sink, per-stage outputs on the take.
+// available; insert sink (oz 2026-12-26), per-stage
+// outputs on the take.
 func TestPhonemePipelineWithRegisteredModel(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -66,11 +67,11 @@ func TestPhonemePipelineWithRegisteredModel(t *testing.T) {
 	srv.RegisterModel("zipa", asr.Fake{Text: "h ə l oʊ | w ɜr l d"})
 	h := srv.Handler()
 
-	if code, out := do(t, h, "POST", "/commands/phoneme.start", nil); code != 200 || out["insert"] != false {
+	if code, out := do(t, h, "POST", "/commands/phoneme.start", nil); code != 200 || out["insert"] != true {
 		t.Fatalf("phoneme start: %d %v", code, out)
 	}
 	code, out := do(t, h, "POST", "/commands/phoneme.stop", wav16k(2))
-	if code != 200 || out["text"] != "h ə l oʊ | w ɜr l d" || out["sink"] != "overlay" {
+	if code != 200 || out["text"] != "h ə l oʊ | w ɜr l d" || out["sink"] != "insert" {
 		t.Fatalf("phoneme stop: %d %v", code, out)
 	}
 	_, out = do(t, h, "GET", "/takes", nil)
@@ -81,7 +82,7 @@ func TestPhonemePipelineWithRegisteredModel(t *testing.T) {
 
 	do(t, h, "POST", "/commands/ipa-words.start", nil)
 	code, out = do(t, h, "POST", "/commands/ipa-words.stop", wav16k(2))
-	if code != 200 || out["text"] != "hello world" {
+	if code != 200 || out["text"] != "hello world" || out["sink"] != "insert" || out["insert"] != true {
 		t.Fatalf("ipa-words stop: %d %v", code, out)
 	}
 

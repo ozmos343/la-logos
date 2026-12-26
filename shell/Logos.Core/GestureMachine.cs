@@ -55,7 +55,13 @@ public sealed class GestureMachine
         _maxTakeMs = maxTakeMs;
     }
 
-    public GestureAction CapsDown(long nowMs)
+    // capsGesture scopes the double-tap caps flip to the
+    // caps bind: a non-caps pipeline bind (f9 phoneme)
+    // double-tap cancels its take and never flips caps.
+    // default true: the standalone shell's physical caps
+    // hook is the caps bind by definition.
+    public GestureAction CapsDown(
+        long nowMs, bool capsGesture = true)
     {
         switch (State)
         {
@@ -67,10 +73,14 @@ public sealed class GestureMachine
             case GestureState.TapPending:
                 if (nowMs - _tapReleasedAt <= DoubleTapWindowMs)
                 {
-                    // double-tap: kill the just-started take, flip caps.
+                    // double-tap: kill the just-started take;
+                    // flip caps only on the caps bind.
                     // overlay never showed, so nothing to hide.
                     State = GestureState.SwallowRelease;
-                    return GestureAction.CancelTake | GestureAction.ToggleCaps;
+                    return GestureAction.CancelTake
+                        | (capsGesture
+                            ? GestureAction.ToggleCaps
+                            : GestureAction.None);
                 }
                 // window already lapsed but tick had not run: treat as
                 // toggle-stop below.

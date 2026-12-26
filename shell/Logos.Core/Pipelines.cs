@@ -14,7 +14,13 @@ public sealed record PipelineCommand(
     string Title,
     string Description,
     string Keywords,
-    bool Insert)
+    bool Insert,
+    // caps-gesture pipeline: double-tap flips caps for
+    // real. dictation only -- it owns the caps bind.
+    // every other pipeline's double-tap cancels its take
+    // and never touches caps (oz f9 phoneme, 2026-12-26:
+    // pressing f9 twice enabled caps lock).
+    bool CapsGesture = false)
 {
     // hold-bind action family: press = Action,
     // release/esc/enter = Action + suffix. dictation keeps
@@ -40,7 +46,8 @@ public static class Pipelines
             "caps push-to-talk / tap toggle " +
             "(hold bind; palette use is toggle)",
             "dictation dictate hold caps record mic",
-            Insert: true),
+            Insert: true,
+            CapsGesture: true),
         new("streaming", "logos.streaming",
             "hold for streaming dictation",
             "tokens stream live to the overlay, " +
@@ -51,15 +58,16 @@ public static class Pipelines
         new("phoneme", "logos.phoneme",
             "hold for phonemes",
             "live ipa phoneme stream in the overlay, " +
-            "nothing inserted (toy; hold bind)",
+            "phonemes insert at cursor on release " +
+            "(toy; hold bind)",
             "phoneme ipa toy sounds overlay",
-            Insert: false),
+            Insert: true),
         new("ipa-words", "logos.ipa-words",
             "hold for ipa words",
-            "phonemes -> nearest english words in the " +
-            "overlay, nothing inserted (hold bind)",
+            "phonemes -> nearest english words, " +
+            "insert at cursor on release (hold bind)",
             "ipa words madness phoneme overlay",
-            Insert: false),
+            Insert: true),
     };
 
     private static readonly Dictionary<string, PipelineCommand>

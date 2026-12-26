@@ -551,7 +551,12 @@ namespace CasuDeck.LaLogos
         private void SynthesizeTap()
         {
             var now = NowMs();
-            Apply(_gestures.CapsDown(now));
+            // synthesized tap is not a physical caps press:
+            // caps flip only for the caps-gesture pipeline.
+            Apply(_gestures.CapsDown(now,
+                _edges != null
+                && Pipelines.Get(_edges.CurrentPipeline)
+                    .CapsGesture));
             Apply(_gestures.CapsUp(now));
         }
 

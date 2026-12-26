@@ -354,6 +354,46 @@ public class HoldEdgeTests
             edges.Dispatch(HoldEdges.ReleaseAction, 400));
     }
 
+    [Theory]
+    [InlineData("logos-phoneme")]
+    [InlineData("logos-ipa-words")]
+    [InlineData("logos-streaming")]
+    public void NonCapsDoubleTapCancelsWithoutCapsFlip(
+        string press)
+    {
+        // oz f9 phoneme 2026-12-26: pressing f9 twice
+        // enabled caps lock. double-tap on a non-caps
+        // pipeline bind cancels the take, never flips caps.
+        var edges = new HoldEdges(new GestureMachine());
+        edges.Dispatch(press, 0);
+        edges.Dispatch(press + "-release", 100);
+        Assert.Equal(
+            GestureAction.CancelTake,
+            edges.Dispatch(press, 300));
+        Assert.False(edges.Gestures.Recording);
+        Assert.Equal(GestureAction.None,
+            edges.Dispatch(press + "-release", 400));
+    }
+
+    [Fact]
+    public void CrossPipelineDoubleTapNeverFlipsCaps()
+    {
+        // f9 tap, then caps press inside the window: not a
+        // caps double-tap, no flip. caps tap, then f9
+        // press: likewise.
+        var edges = new HoldEdges(new GestureMachine());
+        edges.Dispatch("logos-phoneme", 0);
+        edges.Dispatch("logos-phoneme-release", 100);
+        Assert.Equal(GestureAction.CancelTake,
+            edges.Dispatch(HoldEdges.PressAction, 300));
+        edges.Dispatch(HoldEdges.ReleaseAction, 400);
+
+        edges.Dispatch(HoldEdges.PressAction, 1000);
+        edges.Dispatch(HoldEdges.ReleaseAction, 1100);
+        Assert.Equal(GestureAction.CancelTake,
+            edges.Dispatch("logos-phoneme", 1300));
+    }
+
     [Fact]
     public void EnterArmedOnlyWhileRecording()
     {
@@ -456,7 +496,17 @@ public class PipelineTests
         var p = Pipelines.Get("phoneme");
         Assert.Equal("logos.phoneme", p.CommandId);
         Assert.Equal("logos-phoneme", p.PressAction);
-        Assert.False(p.Insert);
+        // oz 2026-12-26: phoneme inserts like regular
+        // transcription; ipa-words likewise.
+        Assert.True(p.Insert);
+        Assert.True(Pipelines.Get("ipa-words").Insert);
+        // caps flip is dictation's caps bind only.
+        Assert.True(d.CapsGesture);
+        Assert.False(p.CapsGesture);
+        Assert.False(
+            Pipelines.Get("streaming").CapsGesture);
+        Assert.False(
+            Pipelines.Get("ipa-words").CapsGesture);
     }
 
     [Fact]

@@ -52,9 +52,13 @@ func TestDefinitions(t *testing.T) {
 	if !d.Available || !d.Insert || d.Sink != SinkInsert || d.Model != "parakeet" {
 		t.Errorf("dictation def wrong: %+v", d)
 	}
-	p, _ := r.Get("phoneme")
-	if p.Insert || p.Sink != SinkOverlay {
-		t.Errorf("phoneme must be overlay-only: %+v", p)
+	// oz 2026-12-26: phoneme + ipa-words insert like
+	// regular transcription.
+	for _, id := range []string{"phoneme", "ipa-words"} {
+		p, _ := r.Get(id)
+		if !p.Insert || p.Sink != SinkInsert {
+			t.Errorf("%s must insert: %+v", id, p)
+		}
 	}
 	if len(r.Stages()) != 6 {
 		t.Errorf("stages enumerable: %v", r.Stages())

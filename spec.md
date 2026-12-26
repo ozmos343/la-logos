@@ -68,20 +68,24 @@ whichever pipeline the bind names.
   decode. audio feeds in delta chunks during the take
   (`streaming.feed`); dictation pipeline unchanged.
 - phoneme toy (first alternate, proves the model): phoneme recognizer →
-  ipa → overlay only, nothing inserted anywhere. live phoneme stream
-  as oz speaks, bacalima-shaped but realtime. pure toy; model choice
-  needs a bench (size/latency/resident cost beside parakeet) before build.
-  pipeline host built 2026-12-26: registry, stages, per-pipeline
-  commands, take stage outputs; phoneme/ipa-words defined and
-  bench passed, wired via `[logos] phoneme_model_dir`.
+  ipa → overlay preview + insert at cursor on release, like regular
+  transcription (oz 2026-12-26). live phoneme stream as oz speaks,
+  bacalima-shaped but realtime. pure toy; bench passed
+  (`eval/phoneme-report.md`). pipeline host built 2026-12-26:
+  registry, stages, per-pipeline commands, take stage outputs;
+  phoneme/ipa-words wired via `[logos] phoneme_model_dir`.
 - ipa→words (alternate): phoneme model → ipa → nearest-english-words
-  processor → overlay. the madness is the point; no accuracy claim.
+  processor → overlay preview + insert at cursor on release. the
+  madness is the point; no accuracy claim.
+- caps gesture is scoped to the caps bind (dictation pipeline):
+  double-tap caps cancels the take and flips caps; double-tap on any
+  other pipeline bind (f9 phoneme) cancels its take and never touches
+  caps (oz device defect 2026-12-26).
 - processors compose freely: any stage's text output is the next
   stage's input, stages are swappable without touching capture or
   overlay, models swap by task behind the recognizer interface.
 - take records carry the pipeline id and per-stage outputs; retention
-  rules below apply per pipeline (overlay-only pipelines may keep
-  nothing beyond the take record).
+  rules below apply per pipeline.
 
 ## decisions (oz, 2026-12-17)
 

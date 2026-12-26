@@ -63,3 +63,12 @@ current rule only; this file keeps the quotes and dates.
   that way." tacitus framing (pipeline definitions, keybind selects
   pipeline, insertion optional, phoneme toy proves it) oz go
   04:25 cst: "then write that shit, dog."
+- 2026-12-26 ~05:26 cst, oz device defect: "that's funny, when i
+  press f9 twice it enables calf caps lock" (f9 = logos.phoneme
+  bind). ruling carried in fix: caps toggle is caps-bind only;
+  non-caps pipeline double-tap cancels without flipping caps.
+- 2026-12-26 ~05:27 cst, oz addendum (relayed): phoneme pipeline
+  should insert phonemes into input/window when done, like regular
+  transcription; ipa-words likewise insert-capable. sink flipped
+  overlay → insert for both, superseding the overlay-only toy shape
+  above.

@@ -90,9 +90,18 @@ public sealed class HoldEdges
             case "press":
                 // press selects the pipeline, unless a take
                 // is already recording under another one.
+                // caps flip scoped to the caps bind: both
+                // the press and the take it lands on must
+                // be the caps-gesture pipeline, so f9
+                // double-tap (or f9 tap then caps press)
+                // never toggles caps.
+                var capsGesture = pipeline.CapsGesture
+                    && Pipelines.Get(CurrentPipeline)
+                        .CapsGesture;
                 if (!_gestures.Recording)
                     CurrentPipeline = pipeline.PipelineId;
-                return _gestures.CapsDown(nowMs);
+                return _gestures.CapsDown(
+                    nowMs, capsGesture);
             case "release":
                 return _gestures.CapsUp(nowMs);
             case "esc":
