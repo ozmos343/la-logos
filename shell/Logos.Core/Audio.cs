@@ -145,4 +145,14 @@ public sealed class TakeBuffer
         }
         return peak / 32768.0;
     }
+
+    // meter blocks 0..8, db scale: linear peak left normal speech
+    // (~-20db peak) at one block. floor -50db, ceiling -3db.
+    public static int MeterBlocks(double peak)
+    {
+        if (peak <= 0) return 0;
+        var db = 20 * Math.Log10(Math.Min(1.0, peak));
+        var frac = (db + 50) / 47;
+        return Math.Clamp((int)Math.Round(frac * 8), 0, 8);
+    }
 }

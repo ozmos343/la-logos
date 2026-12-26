@@ -161,6 +161,17 @@ public class AudioTests
         Assert.True(TakeBuffer.Peak(new short[] { -16384 }) > 0.49);
         Assert.True(TakeBuffer.Peak(new short[] { -16384 }) < 0.51);
     }
+
+    [Fact]
+    public void MeterBlocksDbScale()
+    {
+        Assert.Equal(0, TakeBuffer.MeterBlocks(0));
+        Assert.True(TakeBuffer.MeterBlocks(0.003) <= 1); // ~-50db floor
+        var speech = TakeBuffer.MeterBlocks(0.1); // ~-20db peak
+        Assert.True(speech >= 4 && speech <= 6);
+        Assert.True(TakeBuffer.MeterBlocks(0.5) >= 7); // loud
+        Assert.Equal(8, TakeBuffer.MeterBlocks(1.0));
+    }
 }
 
 public class InsertionTests

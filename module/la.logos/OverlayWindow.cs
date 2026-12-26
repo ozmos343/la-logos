@@ -165,8 +165,8 @@ namespace CasuDeck.LaLogos
         public void SetLevel(double peak,
             double elapsedSeconds)
         {
-            var filled = (int)Math.Round(
-                Math.Min(1.0, peak) * 8);
+            var filled =
+                Logos.Core.TakeBuffer.MeterBlocks(peak);
             _levelLabel.Text = new string('▮', filled)
                 + new string('▯', 8 - filled);
             _elapsedLabel.Text =
