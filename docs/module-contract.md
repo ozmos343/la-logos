@@ -26,7 +26,11 @@ name beside the module), required, restart `on-failure` (max 5 in
 model directory and python interpreter are settings, never artifact
 contents; the model (~640mb) and sherpa-onnx venv are provisioned
 on the machine. the asr worker script ships in the artifact at
-`asr/parakeet_worker.py`, beside the brain.
+`asr/parakeet_worker.py`, beside the brain, and is also embedded in
+the brain binary: the host may stage the dependency exe apart from
+the module files, so the brain searches exe-dir/parent/cwd/legacy
+layouts and falls back to extracting the embedded copy into its
+data dir. `/status` names the searched paths when resolution fails.
 
 host lifecycle: hash-verify before every (re)start, start after the
 old generation drains and before `Activate()`, required-start

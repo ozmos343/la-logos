@@ -77,7 +77,7 @@ func main() {
 	if source != "" {
 		log.Printf("model/python from %s fallback (ini seeding lands after first dependency spawn): model-dir=%s python=%s", source, model, py)
 	}
-	recognizer := buildRecognizer(*fakeText, model, *worker, py, *threads)
+	recognizer := buildRecognizer(*fakeText, model, *worker, py, *threads, dir)
 	defer recognizer.Close()
 
 	srv, err := server.New(st, recognizer, filepath.Join(dir, "tmp"))
@@ -110,20 +110,19 @@ func main() {
 	}
 }
 
-func buildRecognizer(fakeText, modelDir, worker, python string, threads int) asr.Recognizer {
+func buildRecognizer(fakeText, modelDir, worker, python string, threads int, dataDir string) asr.Recognizer {
 	if fakeText != "" {
 		return asr.Fake{Text: fakeText}
 	}
 	if modelDir == "" {
 		return asr.Unavailable{Reason: "no model dir: -model-dir empty, no legacy settings.json ModelDir, no Documents/la-logos-eval model; set [logos] model_dir in deck options"}
 	}
-	script := worker
-	if script == "" {
-		script = findWorkerScript()
+	script, searched, err := resolveWorkerScript(worker, dataDir)
+	if err != nil {
+		return asr.Unavailable{Reason: err.Error() +
+			" (searched " + strings.Join(searched, ", ") + ")"}
 	}
-	if script == "" {
-		return asr.Unavailable{Reason: "asr/parakeet_worker.py not found beside the binary or in the working directory; pass -asr-worker"}
-	}
+	log.Printf("asr worker script: %s", script)
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	w, err := asr.StartWorker(ctx, python, script,
@@ -135,19 +134,4 @@ func buildRecognizer(fakeText, modelDir, worker, python string, threads int) asr
 		return asr.Unavailable{Reason: strings.TrimSpace(err.Error())}
 	}
 	return w
-}
-
-func findWorkerScript() string {
-	candidates := []string{filepath.Join("asr", "parakeet_worker.py")}
-	if exe, err := os.Executable(); err == nil {
-		candidates = append([]string{
-			filepath.Join(filepath.Dir(exe), "asr", "parakeet_worker.py"),
-		}, candidates...)
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return ""
 }
