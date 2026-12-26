@@ -5,16 +5,14 @@ release, and lightly cleaned lowercase text lands at the cursor in
 whatever app you are using. no word caps and no cloud — audio never
 leaves the machine.
 
-**status: brain built and decode-verified on the target laptop;
-casu-deck module is the surface, device proof owed.** la.logos is an
-injectable casu-deck module with a declared dependency: the go brain
-sidecar serves the dictation command endpoints with resident speech
-recognition, cleanup, take history, and the glossary, and the module
-owns the caps lock gestures, capture, overlay, and text insertion,
-driving the brain over `docs/module-contract.md`. both halves build
-and test in ci on windows. there is no standalone download — the
-module installs through the deck's module channel once that channel
-exists deck-side.
+la.logos is an injectable casu-deck module with a declared
+dependency: the go brain sidecar serves the dictation command
+endpoints with resident speech recognition, cleanup, take history,
+and the glossary, and the module owns the caps lock gestures,
+capture, overlay, and text insertion, driving the brain over
+`docs/module-contract.md`. both halves build and test in ci on
+windows. there is no standalone download — the module installs and
+updates through the deck's module channel.
 
 ## why
 
@@ -67,7 +65,7 @@ spawns or kills it. caps edges arrive as a la.keys hold bind
 (`hold-capslock`, seeded into `[keys]` on first activate). settings
 (brain url, max take, overlay, model dir, python) are declared rows
 in deck options, section `logos`; model dir and python reach the
-brain as ini arg placeholders at every restart. updates pull
+brain as ini arguments at every restart. updates pull
 through the module channel: ci publishes the rolling
 `module-la.logos` release (channel manifest + artifact zip), and
 the deck merges it over the snapshot like every other module.
