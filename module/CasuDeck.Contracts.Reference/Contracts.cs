@@ -6,7 +6,7 @@ namespace CasuDeck.Contracts
     // compile-only subset of the deck's contracts, vendored
     // for building la.logos from this external repo. the host
     // assembly (casu-deck wpf/CasuDeck.Contracts, contract
-    // version 16 at vendoring time) is truth: signatures here
+    // version 17 at vendoring time) is truth: signatures here
     // are copied exactly for the types la.logos touches, and
     // nothing else. IModuleHostContext carries only the
     // members la.logos calls plus ShowInfo/ShowError; the
@@ -33,7 +33,7 @@ namespace CasuDeck.Contracts
 
     public static class ContractVersion
     {
-        public const int Current = 16;
+        public const int Current = 17;
         public const int MinSupported = 1;
 
         public static bool IsCompatible(int version,
