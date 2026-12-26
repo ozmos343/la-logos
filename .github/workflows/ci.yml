@@ -48,6 +48,9 @@ jobs:
         shell: pwsh
         run: |
           $brainSha = (Get-FileHash publish/brain/logos-brain.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          (Get-Content module/la.logos/BrainDependencySha256.cs -Raw) `
+            -replace '0{64}', $brainSha |
+            Set-Content module/la.logos/BrainDependencySha256.cs -Encoding utf8
           $sha = $env:GITHUB_SHA.Substring(0, 7)
           dotnet publish module/la.logos/CasuDeck.LaLogos.csproj -c Release `
             -p:BrainSha256=$brainSha `

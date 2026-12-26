@@ -40,17 +40,6 @@
     <ProjectReference Include="..\..\shell\Logos.Core\Logos.Core.csproj"
                       GlobalPropertiesToRemove="Version;InformationalVersion" />
   </ItemGroup>
-  <!-- generated brain hash constant: Dependencies in code
-       and module.json below carry the same $(BrainSha256). -->
-  <Target Name="GenerateBrainSha256" BeforeTargets="CoreCompile">
-    <WriteLinesToFile
-        File="$(IntermediateOutputPath)BrainDependencySha256.g.cs"
-        Lines="namespace CasuDeck.LaLogos { internal static class BrainDependencySha256 { public const string Value = &quot;$(BrainSha256)&quot;%3B } }"
-        Overwrite="true" />
-    <ItemGroup>
-      <Compile Include="$(IntermediateOutputPath)BrainDependencySha256.g.cs" />
-    </ItemGroup>
-  </Target>
   <!-- manifest: casu-deck-module/v1, contract 16, with the
        brain declared as a host-supervised dependency.
        field values mirror Logos.Core BrainDependency +
