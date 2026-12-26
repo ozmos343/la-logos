@@ -196,20 +196,20 @@ func TestCleanupEndpointDivergenceGate(t *testing.T) {
 
 func TestGlossaryProposalEndpoints(t *testing.T) {
 	h := testServer(t, asr.Fake{})
-	code, out := do(t, h, "POST", "/glossary/proposals", []byte(`{"variant":"hard chats","canonical":"hardchats"}`))
+	code, out := do(t, h, "POST", "/glossary/proposals", []byte(`{"variant":"zor blax","canonical":"zorblax"}`))
 	if code != http.StatusCreated {
 		t.Fatalf("propose: %d %v", code, out)
 	}
 	id := out["id"].(string)
 	_, out = do(t, h, "GET", "/glossary", nil)
-	if _, ok := out["entries"].(map[string]any)["hard chats"]; ok {
+	if _, ok := out["entries"].(map[string]any)["zor blax"]; ok {
 		t.Fatal("pending proposal in glossary")
 	}
 	if code, _ := do(t, h, "POST", "/glossary/proposals/"+id+"/approve", nil); code != 200 {
 		t.Fatalf("approve: %d", code)
 	}
-	_, out = do(t, h, "POST", "/cleanup", []byte(`{"raw":"the hard chats bouncer"}`))
-	if out["text"] != "the hardchats bouncer" {
+	_, out = do(t, h, "POST", "/cleanup", []byte(`{"raw":"the zor blax bouncer"}`))
+	if out["text"] != "the zorblax bownser" {
 		t.Fatalf("approved entry not applied: %v", out)
 	}
 }

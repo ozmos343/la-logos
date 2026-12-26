@@ -31,6 +31,17 @@ func SeedGlossary() Glossary {
 		"ip tables":     "iptables",
 		"ipchains":      "iptables",
 		"tacitus":       "tacitus",
+		// oz jargon take 2026-12-26: bidipoqo heard as "biddy poko"
+		// (fuzzy phonetic match below), bownser spelled "bouncer"
+		// (pronounced like bouncer; spelling preference), hardchats
+		// heard as "hard chat's".
+		"bidipoqo":    "bidipoqo",
+		"bouncer":     "bownser",
+		"bownser":     "bownser",
+		"hard chat's": "hardchats",
+		"hard chats":  "hardchats",
+		"hardchat":    "hardchats",
+		"hardchats":   "hardchats",
 		"ozmos":         "ozmos",
 		"wispr":         "wispr",
 		"whisper flow":  "wispr flow",
@@ -74,7 +85,122 @@ func (g Glossary) ApplyGlossary(text string) string {
 		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9])` + regexp.QuoteMeta(variant) + `\b`)
 		out = re.ReplaceAllString(out, "${1}"+g[variant])
 	}
-	return out
+	return g.applyFuzzy(out)
+}
+
+// phoneticSkeleton reduces a word to the shape parakeet hears: letters
+// only, q/c heard as k, y as i, doubled letters collapsed. "biddy poko"
+// and "bidipoqo" share the skeleton "bidipoko".
+func phoneticSkeleton(s string) string {
+	var b strings.Builder
+	var prev rune
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r == 'q' || r == 'c':
+			r = 'k'
+		case r == 'y':
+			r = 'i'
+		case r < 'a' || r > 'z':
+			continue
+		}
+		if r == prev {
+			continue
+		}
+		b.WriteRune(r)
+		prev = r
+	}
+	return b.String()
+}
+
+func levenshtein(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur := make([]int, len(rb)+1)
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(cur[j-1]+1, prev[j]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(rb)]
+}
+
+var fuzzyTokenRe = regexp.MustCompile(`[A-Za-z][A-Za-z']*`)
+
+// applyFuzzy catches recognition misses exact variants cannot: a 1–3 word
+// window whose phonetic skeleton equals a canonical glossary term's (or
+// is one edit away for longer terms) collapses to that term. Canonical
+// terms come from glossary values, so oz-approved proposals join the
+// fuzzy set; learned corrections still only enter via proposals.
+func (g Glossary) applyFuzzy(text string) string {
+	type term struct{ canonical, skeleton string }
+	seen := map[string]bool{}
+	var terms []term
+	for _, canonical := range g {
+		skel := phoneticSkeleton(canonical)
+		if len(skel) < 6 || seen[canonical] {
+			continue
+		}
+		seen[canonical] = true
+		terms = append(terms, term{canonical, skel})
+	}
+	if len(terms) == 0 {
+		return text
+	}
+	locs := fuzzyTokenRe.FindAllStringIndex(text, -1)
+	var out strings.Builder
+	pos := 0
+	for i := 0; i < len(locs); {
+		matched := false
+		for span := min(3, len(locs)-i); span >= 1 && !matched; span-- {
+			start, end := locs[i][0], locs[i+span-1][1]
+			window := text[start:end]
+			if strings.ContainsAny(window, "0123456789") {
+				continue
+			}
+			skel := phoneticSkeleton(window)
+			if len(skel) < 6 {
+				continue
+			}
+			best, bestDist, ties := "", 99, 0
+			for _, t := range terms {
+				if window == t.canonical {
+					best, bestDist, ties = "", 99, 0
+					break
+				}
+				d := levenshtein(skel, t.skeleton)
+				if d < bestDist {
+					best, bestDist, ties = t.canonical, d, 1
+				} else if d == bestDist {
+					ties++
+				}
+			}
+			allowed := 0
+			if len(skel) >= 7 {
+				allowed = 1
+			}
+			if best != "" && ties == 1 && bestDist <= allowed {
+				out.WriteString(text[pos:start])
+				out.WriteString(best)
+				pos = end
+				i += span
+				matched = true
+			}
+		}
+		if !matched {
+			i++
+		}
+	}
+	out.WriteString(text[pos:])
+	return out.String()
 }
 
 // removeSpaceBeforePunct drops whitespace before punctuation, except a

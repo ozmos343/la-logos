@@ -109,3 +109,34 @@ func TestRulesOnlyExamples(t *testing.T) {
 		}
 	}
 }
+
+// oz jargon take 2026-12-26, verbatim transcript as inserted.
+func TestJargonTakeFixture(t *testing.T) {
+	g := SeedGlossary()
+	raw := "um, so the casu-deck build broke la.playa again, and tacitus thinks the la.logos sidecar should own the iptables. sorry, the keybind map, not the shell. biddy poko and bacalima are both in the glossary already. meet at five, actually six, and tell dj the hard chat's bouncer. bouncer, whatever, is chewing ram again. you know how it goes."
+	want := "um, so the casu-deck build broke la.playa again, and tacitus thinks the la.logos sidecar should own the iptables. sorry, the keybind map, not the shell. bidipoqo and bacalima are both in the glossary already. meet at five, actually six, and tell dj the hardchats bownser. bownser, whatever, is chewing ram again. you know how it goes."
+	if got := g.RulesOnly(raw); got != want {
+		t.Errorf("jargon fixture:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestFuzzyNoFalsePositives(t *testing.T) {
+	g := SeedGlossary()
+	for _, raw := range []string{
+		"the bouncer at the door said hard chats are banned",
+		"a llama and an alpaca walk into a bar",
+		"the shell is chewing ram again you know how it goes",
+	} {
+		got := g.RulesOnly(raw)
+		if raw == "the bouncer at the door said hard chats are banned" {
+			// seeded rewrite applies by design
+			if got != "the bownser at the door said hardchats are banned" {
+				t.Errorf("seeded rewrite: %q", got)
+			}
+			continue
+		}
+		if got != raw {
+			t.Errorf("false positive: %q -> %q", raw, got)
+		}
+	}
+}

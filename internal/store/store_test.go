@@ -23,13 +23,13 @@ func TestGlossarySeededAndProposalFlow(t *testing.T) {
 		t.Fatalf("seed glossary wrong: version %d, casu deck -> %q", version, entries["casu deck"])
 	}
 
-	p, err := s.Propose("Bownser", "bownser")
+	p, err := s.Propose("Zorblax", "zorblax")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// proposal alone writes nothing
 	entries, version = s.Glossary()
-	if _, ok := entries["bownser"]; ok || version != 1 {
+	if _, ok := entries["zorblax"]; ok || version != 1 {
 		t.Fatal("pending proposal leaked into glossary")
 	}
 
@@ -37,19 +37,19 @@ func TestGlossarySeededAndProposalFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, version = s.Glossary()
-	if entries["bownser"] != "bownser" || version != 2 {
-		t.Fatalf("after approve: version %d, bownser -> %q", version, entries["bownser"])
+	if entries["zorblax"] != "zorblax" || version != 2 {
+		t.Fatalf("after approve: version %d, zorblax -> %q", version, entries["zorblax"])
 	}
 	if _, err := s.DecideProposal(p.ID, true); err == nil {
 		t.Fatal("double decision should fail")
 	}
 
-	p2, _ := s.Propose("hard chats", "hardchats")
+	p2, _ := s.Propose("quuxly", "quuxly")
 	if _, err := s.DecideProposal(p2.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	entries, version = s.Glossary()
-	if _, ok := entries["hard chats"]; ok || version != 2 {
+	if _, ok := entries["quuxly"]; ok || version != 2 {
 		t.Fatal("rejected proposal leaked into glossary")
 	}
 }

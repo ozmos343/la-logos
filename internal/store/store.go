@@ -84,6 +84,21 @@ func Open(dir string) (*Store, error) {
 		if s.doc.Entries == nil {
 			s.doc.Entries = cleanup.SeedGlossary()
 		}
+		// Seed merge: new seeded rules reach existing installs; entries
+		// already present (oz-approved or edited) are never overwritten.
+		merged := false
+		for variant, canonical := range cleanup.SeedGlossary() {
+			if _, ok := s.doc.Entries[variant]; !ok {
+				s.doc.Entries[variant] = canonical
+				merged = true
+			}
+		}
+		if merged {
+			s.doc.Version++
+			if err := s.saveGlossaryLocked(); err != nil {
+				return nil, err
+			}
+		}
 	case os.IsNotExist(err):
 		s.doc = glossaryDoc{Version: 1, Entries: cleanup.SeedGlossary()}
 		if err := s.saveGlossaryLocked(); err != nil {
