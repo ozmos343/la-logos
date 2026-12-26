@@ -216,6 +216,7 @@ namespace CasuDeck.LaLogos
         private Dispatcher? _dispatcher;
 
         private bool _capturingTake;
+        private string _previewHeld = "";
         private double _peak;
         private DateTime _takeStartedUtc;
 
@@ -766,6 +767,7 @@ namespace CasuDeck.LaLogos
                 && _overlay != null)
             {
                 _overlay.SetStatus("● rec");
+                _previewHeld = "";
                 _overlay.SetPreview("");
                 _overlay.ShowOverlay();
             }
@@ -819,7 +821,14 @@ namespace CasuDeck.LaLogos
                 _take.WindowWav(12));
             if (text != null && _capturingTake
                 && !_drained)
-                _overlay.SetPreview(text);
+            {
+                // silence slides words out of the
+                // window; hold last non-empty preview
+                // until decode brings new content.
+                _previewHeld = PreviewText.Resolve(
+                    _previewHeld, text);
+                _overlay.SetPreview(_previewHeld);
+            }
         }
 
         private async Task StopTakeAsync()

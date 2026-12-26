@@ -172,6 +172,51 @@ public class AudioTests
         Assert.True(TakeBuffer.MeterBlocks(0.5) >= 7); // loud
         Assert.Equal(8, TakeBuffer.MeterBlocks(1.0));
     }
+
+    [Fact]
+    public void PreviewHoldsThroughSilence()
+    {
+        // pause pushes words out of the 12s window:
+        // empty decode must not erase the preview.
+        Assert.Equal("hello there",
+            PreviewText.Resolve("hello there", ""));
+        Assert.Equal("hello there",
+            PreviewText.Resolve("hello there", "  "));
+        Assert.Equal("hello there",
+            PreviewText.Resolve("hello there", null));
+    }
+
+    [Fact]
+    public void PreviewHoldsWhenWindowShrinksToFragment()
+    {
+        // window sliding past speech returns a shorter
+        // fragment of what was already shown.
+        Assert.Equal("the whole sentence i said",
+            PreviewText.Resolve(
+                "the whole sentence i said", "i said"));
+        Assert.Equal("the whole sentence i said.",
+            PreviewText.Resolve(
+                "the whole sentence i said.", "Sentence i said"));
+    }
+
+    [Fact]
+    public void PreviewAcceptsNewContent()
+    {
+        Assert.Equal("first words",
+            PreviewText.Resolve("", "first words"));
+        // resumed speech after a pause: new words the
+        // held text does not contain replace it.
+        Assert.Equal("back again now",
+            PreviewText.Resolve(
+                "the whole sentence i said",
+                "back again now"));
+        // continuous speech: window drops early words
+        // but adds new ones.
+        Assert.Equal("sentence i said and more",
+            PreviewText.Resolve(
+                "the whole sentence i said",
+                "sentence i said and more"));
+    }
 }
 
 public class InsertionTests
