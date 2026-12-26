@@ -6,7 +6,7 @@ namespace CasuDeck.Contracts
     // compile-only subset of the deck's contracts, vendored
     // for building la.logos from this external repo. the host
     // assembly (casu-deck wpf/CasuDeck.Contracts, contract
-    // version 17 at vendoring time) is truth: signatures here
+    // version 18 at vendoring time) is truth: signatures here
     // are copied exactly for the types la.logos touches, and
     // nothing else. IModuleHostContext carries only the
     // members la.logos calls plus ShowInfo/ShowError; the
@@ -33,7 +33,7 @@ namespace CasuDeck.Contracts
 
     public static class ContractVersion
     {
-        public const int Current = 17;
+        public const int Current = 18;
         public const int MinSupported = 1;
 
         public static bool IsCompatible(int version,
@@ -216,6 +216,14 @@ namespace CasuDeck.Contracts
         // reaches the foreground app. disarm on session
         // end. capture suspend disarms all.
         void SetHoldEscArmed(string slug, bool armed) { }
+
+        // conditional enter for hold binds (contract
+        // v18): arm bare-enter swallow for a bind slug
+        // exactly while a take is live; enter dispatches
+        // action+"-enter", never reaches the foreground
+        // app; consumer ends, inserts, synthesizes its
+        // own enter (end + send). modified enter passes.
+        void SetHoldEnterArmed(string slug, bool armed) { }
 
         void Log(string message);
         void LogError(string message, Exception? error);

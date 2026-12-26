@@ -42,6 +42,7 @@ $members = @(
   'GetDependencyStates()',
   'bool KeybindCaptureSuspended',
   'void SetHoldEscArmed(string slug, bool armed)',
+  'void SetHoldEnterArmed(string slug, bool armed)',
   'string? GetIniValue(string section, string key)',
   'Task SetIniValuesAsync(',
   'IReadOnlyDictionary<string, string>',

@@ -605,10 +605,17 @@ namespace CasuDeck.LaLogos
             // arm esc on the running pipeline's hold slug;
             // disarm everywhere so no swallow outlives it.
             foreach (var pipeline in Pipelines.All)
+            {
+                var mine = armed && pipeline.PipelineId
+                    == _takePipeline;
                 _host.SetHoldEscArmed(
-                    pipeline.CommandId,
-                    armed && pipeline.PipelineId
-                        == _takePipeline);
+                    pipeline.CommandId, mine);
+                // contract v18 enter seam: bare enter
+                // armed exactly while recording (end +
+                // send), same slug scoping as esc.
+                _host.SetHoldEnterArmed(
+                    pipeline.CommandId, mine);
+            }
         }
 
         private void OnTick(object? sender, EventArgs e)
