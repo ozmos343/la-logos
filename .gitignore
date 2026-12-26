@@ -7,3 +7,8 @@ __pycache__/
 /logos-brain
 /logos-brain.exe
 *.test
+
+# dotnet
+bin/
+obj/
+publish/

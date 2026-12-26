@@ -1,0 +1,142 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+
+namespace Logos.Core;
+
+// client for the brain's command endpoints (docs/shell-contract.md).
+public sealed class BrainClient
+{
+    private readonly HttpClient _http;
+    public string BaseUrl { get; set; }
+
+    public BrainClient(string baseUrl)
+    {
+        BaseUrl = baseUrl.TrimEnd('/');
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+    }
+
+    public sealed record Status(bool Reachable, string State, bool AsrReady, string Detail);
+    public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error);
+
+    public async Task<Status> GetStatusAsync()
+    {
+        try
+        {
+            using var resp = await _http.GetAsync(BaseUrl + "/status");
+            var body = await resp.Content.ReadAsStringAsync();
+            if (!resp.IsSuccessStatusCode)
+                return new Status(false, "", false, "brain answered " + (int)resp.StatusCode);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            return new Status(
+                true,
+                GetString(root, "state"),
+                root.TryGetProperty("asr_ready", out var ready) && ready.ValueKind == JsonValueKind.True,
+                GetString(root, "asr"));
+        }
+        catch (Exception ex)
+        {
+            return new Status(false, "", false, ex.Message);
+        }
+    }
+
+    public async Task<bool> StartAsync(string mode, string targetApp)
+    {
+        var json = JsonSerializer.Serialize(new { mode, target_app = targetApp ?? "" });
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.start", content);
+        return resp.IsSuccessStatusCode;
+    }
+
+    public async Task<StopResult> StopAsync(byte[] wav)
+    {
+        try
+        {
+            using var content = new ByteArrayContent(wav);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.stop", content);
+            var body = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (resp.StatusCode == HttpStatusCode.BadGateway)
+            {
+                // asr down: audio kept in the take record, say so loudly.
+                return new StopResult(false, "", "", GetString(root, "take_id"), 0,
+                    GetString(root, "error"));
+            }
+            if (!resp.IsSuccessStatusCode)
+                return new StopResult(false, "", "", GetString(root, "take_id"), 0,
+                    "brain answered " + (int)resp.StatusCode + ": " + body);
+            return new StopResult(
+                true,
+                GetString(root, "text"),
+                GetString(root, "raw_text"),
+                GetString(root, "take_id"),
+                root.TryGetProperty("decode_ms", out var ms) && ms.TryGetInt64(out var v) ? v : 0,
+                "");
+        }
+        catch (Exception ex)
+        {
+            return new StopResult(false, "", "", "", 0, ex.Message);
+        }
+    }
+
+    public async Task CancelAsync()
+    {
+        try
+        {
+            using var content = new StringContent("", Encoding.UTF8, "application/json");
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.cancel", content);
+        }
+        catch
+        {
+            // cancel is best-effort; the take also dies with the brain's state
+        }
+    }
+
+    public async Task<string> PreviewAsync(byte[] wavWindow)
+    {
+        try
+        {
+            using var content = new ByteArrayContent(wavWindow);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/dictation.preview", content);
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            return GetString(doc.RootElement, "text");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string GetString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : "";
+}
+
+public sealed class ShellSettings
+{
+    public string BrainUrl { get; set; } = "http://127.0.0.1:47841";
+    public int MaxTakeSeconds { get; set; } = 300;
+    public bool OverlayEnabled { get; set; } = true;
+    public string ModelDir { get; set; } = "";   // passed to a spawned brain; empty = brain decides
+    public string Python { get; set; } = "python";
+
+    public string ToJson() => JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+
+    public static ShellSettings FromJson(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ShellSettings>(json) ?? new ShellSettings();
+        }
+        catch
+        {
+            return new ShellSettings();
+        }
+    }
+}

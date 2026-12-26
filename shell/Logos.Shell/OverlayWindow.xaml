@@ -1,0 +1,30 @@
+<Window x:Class="Logos.Shell.OverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="la.logos" Width="560" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ShowActivated="False"
+        ResizeMode="NoResize" IsHitTestVisible="False">
+    <!-- recording state is carried by shape + label + stripes, not color alone -->
+    <Border CornerRadius="10" Background="#E6121216" BorderBrush="#FF3ECF6E" BorderThickness="2" Padding="14,10">
+        <StackPanel>
+            <DockPanel>
+                <TextBlock x:Name="RecLabel" Text="● rec" Foreground="#FF3ECF6E"
+                           FontFamily="Consolas" FontSize="15" FontWeight="Bold"
+                           DockPanel.Dock="Left" Margin="0,0,12,0"/>
+                <TextBlock x:Name="LevelLabel" Text="▯▯▯▯▯▯▯▯" Foreground="#FF9ADFB2"
+                           FontFamily="Consolas" FontSize="15"
+                           DockPanel.Dock="Left" Margin="0,0,12,0"/>
+                <TextBlock x:Name="ElapsedLabel" Text="0s" Foreground="#FFB8B8C0"
+                           FontFamily="Consolas" FontSize="13"
+                           HorizontalAlignment="Right"/>
+            </DockPanel>
+            <TextBlock x:Name="PreviewText" Text="" Foreground="#FFF2F2F5"
+                       FontFamily="Segoe UI" FontSize="16" TextWrapping="Wrap"
+                       Margin="0,6,0,0" MinHeight="22"/>
+            <TextBlock Text="////////////////////////////" Foreground="#FF3ECF6E"
+                       FontFamily="Consolas" FontSize="9" Margin="0,6,0,0"
+                       HorizontalAlignment="Center"/>
+        </StackPanel>
+    </Border>
+</Window>

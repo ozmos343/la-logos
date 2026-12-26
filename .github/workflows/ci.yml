@@ -1,0 +1,68 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: brain tests
+        run: go test ./... -count=1 -v
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: shell core tests
+        run: dotnet test shell/Logos.Core.Tests/Logos.Core.Tests.csproj -c Release --logger "console;verbosity=normal"
+
+      - name: publish shell framework-dependent (small default)
+        run: >
+          dotnet publish shell/Logos.Shell/Logos.Shell.csproj -c Release
+          -r win-x64 --self-contained false
+          -p:PublishSingleFile=true
+          -o publish/framework-dependent
+
+      - name: publish shell self-contained single-file compressed (no runtime needed)
+        run: >
+          dotnet publish shell/Logos.Shell/Logos.Shell.csproj -c Release
+          -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+          -o publish/self-contained
+
+      - name: publish brain windows binary
+        run: go build -o publish/framework-dependent/logos-brain.exe ./cmd/logos-brain
+        env:
+          GOOS: windows
+          GOARCH: amd64
+
+      - name: publish sizes
+        shell: pwsh
+        run: |
+          foreach ($shape in "framework-dependent", "self-contained") {
+            $files = Get-ChildItem "publish/$shape" -Recurse -File
+            $total = ($files | Measure-Object Length -Sum).Sum
+            $exe = Get-Item "publish/$shape/logos-shell.exe"
+            $line = "{0}: total {1:N2} mb, logos-shell.exe {2:N2} mb, {3} files" -f `
+              $shape, ($total / 1MB), ($exe.Length / 1MB), $files.Count
+            Write-Host $line
+            Add-Content $env:GITHUB_STEP_SUMMARY "- $line"
+            $files | ForEach-Object { Write-Host ("  {0} {1:N0} bytes" -f $_.Name, $_.Length) }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logos-shell-framework-dependent
+          path: publish/framework-dependent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logos-shell-self-contained
+          path: publish/self-contained

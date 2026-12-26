@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>logos-shell</AssemblyName>
+    <RootNamespace>Logos.Shell</RootNamespace>
+    <!-- publish shape is chosen in ci / release, not here: framework-dependent
+         is the small default, self-contained single-file compressed is the
+         no-runtime fallback. no trimming: wpf reflection/xaml. -->
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Logos.Core\Logos.Core.csproj" />
+  </ItemGroup>
+</Project>

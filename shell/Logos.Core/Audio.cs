@@ -1,0 +1,129 @@
+namespace Logos.Core;
+
+// 16khz mono 16-bit pcm throughout: what capture produces, what the
+// brain's dictation.stop / dictation.preview accept.
+public static class AudioFormat
+{
+    public const int SampleRate = 16000;
+    public const int BytesPerSample = 2;
+}
+
+public static class WavEncoder
+{
+    public static byte[] Encode(IReadOnlyList<short> samples)
+    {
+        var dataBytes = samples.Count * AudioFormat.BytesPerSample;
+        var wav = new byte[44 + dataBytes];
+        void Ascii(int offset, string s)
+        {
+            for (var i = 0; i < s.Length; i++) wav[offset + i] = (byte)s[i];
+        }
+        void U32(int offset, uint v) => BitConverter.GetBytes(v).CopyTo(wav, offset);
+        void U16(int offset, ushort v) => BitConverter.GetBytes(v).CopyTo(wav, offset);
+
+        Ascii(0, "RIFF");
+        U32(4, (uint)(36 + dataBytes));
+        Ascii(8, "WAVE");
+        Ascii(12, "fmt ");
+        U32(16, 16);                                   // fmt chunk size
+        U16(20, 1);                                    // pcm
+        U16(22, 1);                                    // mono
+        U32(24, AudioFormat.SampleRate);
+        U32(28, AudioFormat.SampleRate * AudioFormat.BytesPerSample); // byte rate
+        U16(32, AudioFormat.BytesPerSample);           // block align
+        U16(34, 16);                                   // bits per sample
+        Ascii(36, "data");
+        U32(40, (uint)dataBytes);
+        for (var i = 0; i < samples.Count; i++)
+            BitConverter.GetBytes(samples[i]).CopyTo(wav, 44 + i * 2);
+        return wav;
+    }
+}
+
+// always-on ring of the last ~500ms, so a take starts before the press
+// edge instead of clipping the first word. contents are discarded
+// continuously; nothing is kept until a take starts.
+public sealed class PreRollBuffer
+{
+    private readonly short[] _ring;
+    private int _head;   // next write position
+    private int _count;
+
+    public PreRollBuffer(int capacitySamples = AudioFormat.SampleRate / 2)
+    {
+        _ring = new short[capacitySamples];
+    }
+
+    public void Append(ReadOnlySpan<short> samples)
+    {
+        foreach (var s in samples)
+        {
+            _ring[_head] = s;
+            _head = (_head + 1) % _ring.Length;
+            if (_count < _ring.Length) _count++;
+        }
+    }
+
+    public short[] Snapshot()
+    {
+        var outSamples = new short[_count];
+        var start = (_head - _count + _ring.Length) % _ring.Length;
+        for (var i = 0; i < _count; i++)
+            outSamples[i] = _ring[(start + i) % _ring.Length];
+        return outSamples;
+    }
+}
+
+// one take's samples: pre-roll first, then everything captured until stop.
+public sealed class TakeBuffer
+{
+    private readonly List<short> _samples = new();
+    private readonly object _lock = new();
+
+    public void Begin(short[] preRoll)
+    {
+        lock (_lock)
+        {
+            _samples.Clear();
+            _samples.AddRange(preRoll);
+        }
+    }
+
+    public void Append(ReadOnlySpan<short> samples)
+    {
+        lock (_lock)
+        {
+            foreach (var s in samples) _samples.Add(s);
+        }
+    }
+
+    public int Count { get { lock (_lock) return _samples.Count; } }
+    public double Seconds => (double)Count / AudioFormat.SampleRate;
+
+    public byte[] ToWav()
+    {
+        lock (_lock) return WavEncoder.Encode(_samples);
+    }
+
+    // preview window: last <=seconds of capture, never the whole prefix.
+    public byte[] WindowWav(double seconds)
+    {
+        lock (_lock)
+        {
+            var take = Math.Min(_samples.Count, (int)(seconds * AudioFormat.SampleRate));
+            return WavEncoder.Encode(_samples.GetRange(_samples.Count - take, take));
+        }
+    }
+
+    // peak level 0..1 over the most recent chunk, for the meter.
+    public static double Peak(ReadOnlySpan<short> samples)
+    {
+        var peak = 0;
+        foreach (var s in samples)
+        {
+            var a = Math.Abs((int)s);
+            if (a > peak) peak = a;
+        }
+        return peak / 32768.0;
+    }
+}
