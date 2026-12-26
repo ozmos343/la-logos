@@ -45,7 +45,7 @@
   <Target Name="GenerateBrainSha256" BeforeTargets="CoreCompile">
     <WriteLinesToFile
         File="$(IntermediateOutputPath)BrainDependencySha256.g.cs"
-        Lines="namespace CasuDeck.LaLogos { internal static class BrainDependencySha256 { public const string Value = &quot;$(BrainSha256)&quot;; } }"
+        Lines="namespace CasuDeck.LaLogos { internal static class BrainDependencySha256 { public const string Value = &quot;$(BrainSha256)&quot;%3B } }"
         Overwrite="true" />
     <ItemGroup>
       <Compile Include="$(IntermediateOutputPath)BrainDependencySha256.g.cs" />
