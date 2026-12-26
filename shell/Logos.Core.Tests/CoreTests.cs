@@ -434,6 +434,8 @@ public class BrainDependencyTests
                 "-model-dir", "{ini:logos.model_dir=}",
                 "-python", "{ini:logos.python=python}",
                 "-threads", "4",
+                "-phoneme-model-dir",
+                "{ini:logos.phoneme_model_dir=}",
             },
             BrainDependency.Args);
     }
