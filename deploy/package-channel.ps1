@@ -84,8 +84,7 @@ $channel = [ordered]@{
   module_id = 'la.logos'
   base_snapshot = $BaseSnapshot
   sha = $Sha
-  published_at = (Get-Date).ToUniversalTime() `
-    .ToString('yyyy-MM-ddTHH:mm:ssZ')
+  published_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   component = [ordered]@{
     id = 'module:la.logos'
     kind = 'module'
