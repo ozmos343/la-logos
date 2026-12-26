@@ -284,14 +284,40 @@ namespace CasuDeck.LaLogos
                     ClickThrough = true,
                 });
 
+            // mic start off the ui thread (oz dec 26
+            // 2026 crash loop): waveInOpen/start can
+            // block or fault natively; on the shell ui
+            // thread that wedges module load for every
+            // module after la.logos -- no hotkeys, no
+            // appbar updates, watchdog relaunch into
+            // the same wedge. Activate returns, the
+            // mic joins when it joins.
             _mic = new MicCapture();
             _mic.Samples += OnSamples;
-            _micOk = _mic.Start(out var micError);
-            if (!_micOk)
-                Toast("la.logos: microphone unavailable",
-                    micError +
-                    " — dictation cannot capture.",
-                    error: true);
+            var mic = _mic;
+            _ = Task.Run(() =>
+            {
+                var ok = mic.Start(out var micError);
+                Post(() =>
+                {
+                    if (_drained || _mic != mic)
+                    {
+                        mic.Dispose();
+                        return;
+                    }
+                    _micOk = ok;
+                    _host?.Log("la.logos mic " +
+                        (ok ? "up" : "down: " + micError));
+                    if (!ok)
+                        Toast(
+                            "la.logos: microphone " +
+                            "unavailable",
+                            micError +
+                            " — dictation cannot " +
+                            "capture.",
+                            error: true);
+                });
+            });
 
             SeedDefaultBindAndSettings();
             _captureSuspended =
@@ -311,8 +337,7 @@ namespace CasuDeck.LaLogos
             _previewTimer.Start();
 
             _ = CheckBrainAsync();
-            _host.Log("la.logos active (mic " +
-                (_micOk ? "up" : "down") +
+            _host.Log("la.logos active (mic starting" +
                 ", brain dependency " +
                 _host.GetDependencyState(
                     BrainDependency.Id).Describe() + ")");

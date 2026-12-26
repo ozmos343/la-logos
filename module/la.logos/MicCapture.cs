@@ -113,30 +113,38 @@ internal sealed class MicCapture : IDisposable
             waveInAddBuffer(_device, ref header, (uint)Marshal.SizeOf<WAVEHDR>());
             Marshal.StructureToPtr(header, _headers[i], false);
         }
+        // running before start: buffers can complete
+        // immediately, and a callback that sees
+        // not-running drops its buffer without
+        // requeueing (oz dec 26 2026).
+        _running = true;
         rc = waveInStart(_device);
         if (rc != 0)
         {
+            _running = false;
             error = "microphone start failed (winmm error " + rc + ")";
             return false;
         }
-        _running = true;
         return true;
     }
 
     private void OnWaveIn(IntPtr hwi, uint uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2)
     {
-        if (uMsg != WIM_DATA || !_running) return;
+        if (uMsg != WIM_DATA || !_running || _device == IntPtr.Zero) return;
         var header = Marshal.PtrToStructure<WAVEHDR>(dwParam1);
         var count = (int)(header.dwBytesRecorded / AudioFormat.BytesPerSample);
-        if (count > 0)
+        if (count > BufferSamples) count = BufferSamples;
+        if (count > 0 && header.lpData != IntPtr.Zero)
         {
             var samples = new short[count];
             Marshal.Copy(header.lpData, samples, 0, count);
             Samples?.Invoke(samples);
         }
-        // requeue the same buffer
+        if (!_running || _device == IntPtr.Zero) return;
+        // requeue the same buffer; never write the
+        // header back after handing it to the device
+        // (the device owns it from here).
         waveInAddBuffer(_device, ref header, (uint)Marshal.SizeOf<WAVEHDR>());
-        Marshal.StructureToPtr(header, dwParam1, false);
     }
 
     public void Dispose()

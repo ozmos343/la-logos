@@ -53,31 +53,42 @@ public static class WavEncoder
 public sealed class PreRollBuffer
 {
     private readonly short[] _ring;
+    private readonly object _lock = new();
     private int _head;   // next write position
     private int _count;
 
     public PreRollBuffer(int capacitySamples = AudioFormat.SampleRate / 2)
     {
-        _ring = new short[capacitySamples];
+        _ring = new short[Math.Max(1, capacitySamples)];
     }
 
+    // append runs on the winmm callback thread,
+    // snapshot on the ui thread: lock both, or
+    // head/count tear and snapshot indexes wild
+    // (oz dec 26 2026 crash loop).
     public void Append(ReadOnlySpan<short> samples)
     {
-        foreach (var s in samples)
+        lock (_lock)
         {
-            _ring[_head] = s;
-            _head = (_head + 1) % _ring.Length;
-            if (_count < _ring.Length) _count++;
+            foreach (var s in samples)
+            {
+                _ring[_head] = s;
+                _head = (_head + 1) % _ring.Length;
+                if (_count < _ring.Length) _count++;
+            }
         }
     }
 
     public short[] Snapshot()
     {
-        var outSamples = new short[_count];
-        var start = (_head - _count + _ring.Length) % _ring.Length;
-        for (var i = 0; i < _count; i++)
-            outSamples[i] = _ring[(start + i) % _ring.Length];
-        return outSamples;
+        lock (_lock)
+        {
+            var outSamples = new short[_count];
+            var start = (_head - _count + _ring.Length) % _ring.Length;
+            for (var i = 0; i < _count; i++)
+                outSamples[i] = _ring[(start + i) % _ring.Length];
+            return outSamples;
+        }
     }
 }
 
