@@ -319,7 +319,9 @@ namespace CasuDeck.LaLogos
                 });
             });
 
+            _host.Log("la.logos activate: mic queued");
             SeedDefaultBindAndSettings();
+            _host.Log("la.logos activate: seeded");
             _captureSuspended =
                 _host.KeybindCaptureSuspended;
 
@@ -336,7 +338,8 @@ namespace CasuDeck.LaLogos
                 _dispatcher);
             _previewTimer.Start();
 
-            _ = CheckBrainAsync();
+            _host.Log("la.logos activate: timers up");
+            _ = Task.Run(CheckBrainAsync);
             _host.Log("la.logos active (mic starting" +
                 ", brain dependency " +
                 _host.GetDependencyState(
