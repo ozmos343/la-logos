@@ -2,6 +2,7 @@ package asr
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"testing"
 	"time"
@@ -30,6 +31,14 @@ func TestWorkerProtocol(t *testing.T) {
 		t.Fatalf("unexpected result %+v", res)
 	}
 	// second request stays in sync
+	if _, err := w.Transcribe(ctx, "whatever.wav"); err != nil {
+		t.Fatal(err)
+	}
+	// empty_take code maps to the sentinel, not raw worker text,
+	// and the protocol stays in sync after it
+	if _, err := w.Transcribe(ctx, "empty.wav"); !errors.Is(err, ErrEmptyTake) {
+		t.Fatalf("empty take err = %v, want ErrEmptyTake", err)
+	}
 	if _, err := w.Transcribe(ctx, "whatever.wav"); err != nil {
 		t.Fatal(err)
 	}

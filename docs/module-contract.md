@@ -73,7 +73,11 @@ the primary surface; they drive the brain endpoints directly:
 
 stop with asr down returns 502 with a `take_id`: the audio is kept in
 the take record, nothing is silently lost, and the module says so
-loudly (toast). insertion is the module's: clipboard paste with
+loudly (toast). a take under 0.25s (4000 samples) never reaches the
+recognizer — parakeet's pre-encode conv dies on zero frames — stop
+returns 422 `{"code":"empty_take","take_id":...}`, preview of an
+empty window returns empty provisional text, and the module discards
+too-short takes client-side with a plain-language toast. insertion is the module's: clipboard paste with
 save/restore, key injection fallback per app, failure loud and
 recoverable (the text is in the stop response and in `GET /takes`).
 

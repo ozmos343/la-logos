@@ -14,12 +14,24 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"sync"
 	"time"
 )
+
+// MinSamples is the shortest take worth decoding: 0.25s at 16khz.
+// Parakeet's pre-encode conv dies on near-zero frames with a raw onnx
+// shape error (observed on device 2026-12-26: invalid input shape
+// {0,128} on an empty take). Pre-roll normally pads every real take
+// past this, so anything shorter means capture delivered nothing.
+const MinSamples = 4000
+
+// ErrEmptyTake is the structured empty-take failure; callers turn it
+// into plain language, never raw worker text.
+var ErrEmptyTake = errors.New("empty_take")
 
 // Result is one decode.
 type Result struct {
@@ -80,6 +92,7 @@ type workerResponse struct {
 	Ready    bool   `json:"ready,omitempty"`
 	LoadMS   int64  `json:"load_ms,omitempty"`
 	Error    string `json:"error,omitempty"`
+	Code     string `json:"code,omitempty"`
 }
 
 // Worker is a resident recognizer process speaking the line protocol.
@@ -189,6 +202,9 @@ func (w *Worker) call(ctx context.Context, req workerRequest) (workerResponse, e
 		}
 		if r.resp.ID != req.ID {
 			return workerResponse{}, fmt.Errorf("asr worker response id %d, want %d", r.resp.ID, req.ID)
+		}
+		if r.resp.Code == "empty_take" {
+			return workerResponse{}, ErrEmptyTake
 		}
 		if r.resp.Error != "" {
 			return workerResponse{}, fmt.Errorf("asr worker: %s", r.resp.Error)

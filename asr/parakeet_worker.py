@@ -24,6 +24,13 @@ import time
 import wave
 
 
+# shortest take worth decoding: 0.25s at 16khz. below this the
+# pre-encode conv gets zero time frames and onnx raises a raw shape
+# error ({0,128}, observed on device 2026-12-26). pre-roll pads every
+# real take past this; shorter means capture delivered nothing.
+MIN_SAMPLES = 4000
+
+
 def log(*args):
     print("parakeet_worker:", *args, file=sys.stderr, flush=True)
 
@@ -81,6 +88,10 @@ def main():
                 send({"id": req_id, "ready": True, "load_ms": load_ms})
             elif op == "transcribe":
                 samples = read_wav(req["wav"])
+                if len(samples) < MIN_SAMPLES:
+                    send({"id": req_id, "error": "empty_take",
+                          "code": "empty_take"})
+                    continue
                 stream = recognizer.create_stream()
                 t0 = time.perf_counter()
                 stream.accept_waveform(16000, samples)

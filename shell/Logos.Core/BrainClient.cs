@@ -29,7 +29,7 @@ public sealed class BrainClient
     };
 
     public sealed record Status(bool Reachable, string State, bool AsrReady, string Detail);
-    public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error);
+    public sealed record StopResult(bool Ok, string Text, string RawText, string TakeId, long DecodeMs, string Error, string ErrorCode = "");
 
     public async Task<Status> GetStatusAsync()
     {
@@ -71,15 +71,18 @@ public sealed class BrainClient
             var body = await resp.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
-            if (resp.StatusCode == HttpStatusCode.BadGateway)
+            if (resp.StatusCode == HttpStatusCode.BadGateway
+                || resp.StatusCode == HttpStatusCode.UnprocessableEntity)
             {
-                // asr down: audio kept in the take record, say so loudly.
+                // asr down (502) or empty take (422, code empty_take):
+                // audio kept in the take record either way.
                 return new StopResult(false, "", "", GetString(root, "take_id"), 0,
-                    GetString(root, "error"));
+                    GetString(root, "error"), GetString(root, "code"));
             }
             if (!resp.IsSuccessStatusCode)
                 return new StopResult(false, "", "", GetString(root, "take_id"), 0,
-                    "brain answered " + (int)resp.StatusCode + ": " + body);
+                    "brain answered " + (int)resp.StatusCode + ": " + body,
+                    GetString(root, "code"));
             return new StopResult(
                 true,
                 GetString(root, "text"),

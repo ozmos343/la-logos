@@ -137,6 +137,47 @@ func TestASRFailureKeepsAudioAndFailsLoud(t *testing.T) {
 	}
 }
 
+// empty and tiny takes must never reach the recognizer: parakeet's
+// pre-encode conv raises a raw onnx shape error on zero frames
+// (device toast 2026-12-26). structured empty_take, take recorded.
+func TestEmptyAndTinyTakesAreStructured(t *testing.T) {
+	for _, seconds := range []float64{0, 0.05, 0.24} {
+		h := testServer(t, asr.Fake{Text: "should not decode"})
+		do(t, h, "POST", "/commands/dictation.start", nil)
+		code, out := do(t, h, "POST", "/commands/dictation.stop", wav16k(seconds))
+		if code != http.StatusUnprocessableEntity || out["code"] != "empty_take" || out["take_id"] == nil {
+			t.Fatalf("%vs stop: %d %v, want 422 empty_take with take_id", seconds, code, out)
+		}
+		_, out = do(t, h, "GET", "/takes", nil)
+		take := out["takes"].([]any)[0].(map[string]any)
+		if take["cleanup_path"] != "empty-take" {
+			t.Fatalf("%vs take record: %v", seconds, take)
+		}
+	}
+}
+
+// preview of an empty window is empty text, not an error.
+func TestEmptyPreviewIsEmptyText(t *testing.T) {
+	h := testServer(t, asr.Fake{Text: "should not decode"})
+	for _, seconds := range []float64{0, 0.1} {
+		code, out := do(t, h, "POST", "/commands/dictation.preview", wav16k(seconds))
+		if code != 200 || out["text"] != "" || out["provisional"] != true {
+			t.Fatalf("%vs preview: %d %v", seconds, code, out)
+		}
+	}
+}
+
+// silence long enough to decode is a normal take: recognizer runs,
+// empty text back, no error.
+func TestSilenceTakeDecodes(t *testing.T) {
+	h := testServer(t, asr.Fake{Text: ""})
+	do(t, h, "POST", "/commands/dictation.start", nil)
+	code, out := do(t, h, "POST", "/commands/dictation.stop", wav16k(1))
+	if code != 200 || out["text"] != "" || out["take_id"] == nil {
+		t.Fatalf("silence stop: %d %v", code, out)
+	}
+}
+
 func TestCleanupEndpointDivergenceGate(t *testing.T) {
 	h := testServer(t, asr.Fake{})
 	raw := "Push the la logos spec when you get a chance."

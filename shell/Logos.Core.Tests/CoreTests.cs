@@ -136,6 +136,25 @@ public class AudioTests
     }
 
     [Fact]
+    public void EmptyAndTinyTakesAreTooShortToDecode()
+    {
+        // parakeet dies on zero frames; floor is 0.25s and
+        // pre-roll alone (0.5s) clears it when capture runs.
+        var take = new TakeBuffer();
+        take.Begin(Array.Empty<short>());
+        Assert.True(take.TooShort);
+        take.Append(new short[AudioFormat.MinTakeSamples - 1]);
+        Assert.True(take.TooShort);
+        take.Append(new short[1]);
+        Assert.False(take.TooShort);
+
+        var pre = new PreRollBuffer();
+        pre.Append(new short[AudioFormat.SampleRate / 2]);
+        take.Begin(pre.Snapshot());
+        Assert.False(take.TooShort);
+    }
+
+    [Fact]
     public void PeakLevelNormalizes()
     {
         Assert.Equal(0, TakeBuffer.Peak(new short[] { 0, 0 }));

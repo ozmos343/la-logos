@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -201,9 +202,21 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(path)
 
+	// empty/near-empty audio never reaches the recognizer: parakeet's
+	// pre-encode conv raises a raw onnx shape error on zero frames.
+	// structured empty_take instead; module says it in plain language.
+	if wavSamples(audio) < asr.MinSamples {
+		s.saveEmptyTake(w, rec, audio, durationMS)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	result, err := s.asr.Transcribe(ctx, path)
+	if errors.Is(err, asr.ErrEmptyTake) {
+		s.saveEmptyTake(w, rec, audio, durationMS)
+		return
+	}
 	if err != nil {
 		// Loud failure, audio kept in the take record so nothing is lost.
 		take, saveErr := s.store.SaveTake(store.Take{
@@ -242,20 +255,50 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// saveEmptyTake records the empty take and answers the structured
+// empty_take error (422, code field) instead of raw worker text.
+func (s *Server) saveEmptyTake(w http.ResponseWriter, rec *recording, audio []byte, durationMS int64) {
+	take, err := s.store.SaveTake(store.Take{
+		StartedAt: rec.startedAt, StoppedAt: time.Now().UTC(),
+		Mode: rec.mode, TargetApp: rec.targetApp,
+		CleanupPath: "empty-take", DurationMS: durationMS,
+	}, audio)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+		"error": "empty_take", "code": "empty_take", "take_id": take.ID,
+	})
+}
+
 // handlePreview decodes the shell's last-<=12s window for the overlay.
 // Provisional text, nothing stored, no cleanup beyond the rules pass so
 // the preview reads like the final text will. Cadence is the shell's
 // (every ~2s or on pause; 1s cadence saturates a core, measured).
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
-	path, _, _, err := s.readWavBody(r)
+	path, audio, _, err := s.readWavBody(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	defer os.Remove(path)
+	if wavSamples(audio) < asr.MinSamples {
+		// preview of nothing is empty text, not an error.
+		writeJSON(w, http.StatusOK, map[string]any{
+			"text": "", "raw_text": "", "provisional": true, "decode_ms": 0,
+		})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	result, err := s.asr.Transcribe(ctx, path)
+	if errors.Is(err, asr.ErrEmptyTake) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"text": "", "raw_text": "", "provisional": true, "decode_ms": 0,
+		})
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
@@ -377,13 +420,11 @@ func (s *Server) decide(approve bool) http.HandlerFunc {
 	}
 }
 
-// wavDurationMS reads duration from a RIFF wav header; 0 if unparseable.
-func wavDurationMS(audio []byte) int64 {
+// wavChunks reads byte rate and data size from a RIFF wav header.
+func wavChunks(audio []byte) (byteRate, dataBytes uint32) {
 	if len(audio) < 44 || string(audio[0:4]) != "RIFF" || string(audio[8:12]) != "WAVE" {
-		return 0
+		return 0, 0
 	}
-	var byteRate uint32
-	var dataBytes uint32
 	for off := 12; off+8 <= len(audio); {
 		chunkID := string(audio[off : off+4])
 		chunkSize := binary.LittleEndian.Uint32(audio[off+4 : off+8])
@@ -393,17 +434,35 @@ func wavDurationMS(audio []byte) int64 {
 				byteRate = binary.LittleEndian.Uint32(audio[off+8+8 : off+8+12])
 			}
 		case "data":
+			// trust bytes actually present over the declared size
+			present := uint32(len(audio) - (off + 8))
 			dataBytes = chunkSize
+			if present < dataBytes {
+				dataBytes = present
+			}
 		}
 		off += 8 + int(chunkSize)
 		if chunkSize%2 == 1 {
 			off++
 		}
 	}
+	return byteRate, dataBytes
+}
+
+// wavDurationMS reads duration from a RIFF wav header; 0 if unparseable.
+func wavDurationMS(audio []byte) int64 {
+	byteRate, dataBytes := wavChunks(audio)
 	if byteRate == 0 {
 		return 0
 	}
 	return int64(dataBytes) * 1000 / int64(byteRate)
+}
+
+// wavSamples counts 16-bit mono samples in the data chunk; 0 if
+// unparseable, which the empty-take guard treats as empty.
+func wavSamples(audio []byte) int {
+	_, dataBytes := wavChunks(audio)
+	return int(dataBytes) / 2
 }
 
 // DataDir resolves the default data directory: ~/.la-logos.

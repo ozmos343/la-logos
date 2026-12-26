@@ -784,7 +784,8 @@ namespace CasuDeck.LaLogos
         private async Task PreviewAsync()
         {
             if (!_capturingTake || _overlay == null
-                || !_overlay.IsVisible || _drained)
+                || !_overlay.IsVisible || _drained
+                || _take.TooShort)
                 return;
             var text = await _brain.PreviewAsync(
                 _take.WindowWav(12));
@@ -796,6 +797,24 @@ namespace CasuDeck.LaLogos
         private async Task StopTakeAsync()
         {
             _capturingTake = false;
+            if (_take.TooShort)
+            {
+                // capture delivered (almost) nothing: empty pre-roll
+                // plus a short hold, e.g. mic just started. never post
+                // it — parakeet dies on zero frames. cancel brain-side
+                // state and say it plainly.
+                _host?.Log("la.logos: empty take discarded, " +
+                    _take.Count + " samples captured");
+                _overlay?.Hide();
+                UpdateChip();
+                _ = _brain.CancelAsync();
+                Toast(
+                    "la.logos: nothing captured",
+                    "that take was too short to transcribe — " +
+                    "hold caps a beat longer.",
+                    error: true);
+                return;
+            }
             var wav = _take.ToWav();
             if (_settings.OverlayEnabled
                 && _overlay != null)
@@ -814,6 +833,15 @@ namespace CasuDeck.LaLogos
                 _host?.Log("la.logos: take " +
                     result.TakeId +
                     " finished after drain; not inserted");
+                return;
+            }
+            if (!result.Ok && result.ErrorCode == "empty_take")
+            {
+                Toast(
+                    "la.logos: nothing captured",
+                    "that take was too short to transcribe — " +
+                    "hold caps a beat longer.",
+                    error: true);
                 return;
             }
             if (!result.Ok)

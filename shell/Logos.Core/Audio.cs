@@ -6,6 +6,13 @@ public static class AudioFormat
 {
     public const int SampleRate = 16000;
     public const int BytesPerSample = 2;
+
+    // shortest take worth decoding: 0.25s. parakeet's pre-encode conv
+    // dies on near-zero frames with a raw onnx shape error (device,
+    // 2026-12-26). pre-roll pads every real take past this, so shorter
+    // means capture delivered nothing (mic just started, empty ring).
+    // brain and worker enforce the same floor.
+    public const int MinTakeSamples = SampleRate / 4;
 }
 
 public static class WavEncoder
@@ -99,6 +106,7 @@ public sealed class TakeBuffer
 
     public int Count { get { lock (_lock) return _samples.Count; } }
     public double Seconds => (double)Count / AudioFormat.SampleRate;
+    public bool TooShort => Count < AudioFormat.MinTakeSamples;
 
     public byte[] ToWav()
     {
