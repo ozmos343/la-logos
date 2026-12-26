@@ -25,7 +25,7 @@
     <!-- brain sha256, injected by ci from the built brain
          binary; zeros for a local build that never ships.
          the same value lands in module.json dependencies
-         and in the compiled descriptor -- host refuses a
+         and in the compiled descriptor; host refuses a
          generation where the two disagree. -->
     <BrainSha256 Condition="'$(BrainSha256)' == ''">0000000000000000000000000000000000000000000000000000000000000000</BrainSha256>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
