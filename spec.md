@@ -15,10 +15,16 @@ feel, insertion in real apps), oz's jargon dictation sample.
 
 ## what this is
 
-a local, unlimited, system-wide dictation tool for the lenovo/windows: hold a key, speak,
-release, light-touch cleaned text lands at the cursor in any app. inspired by wispr flow,
-built because wispr's metered words-per-week model is unacceptable at oz's dictation volume
-and its engine is cloud/proprietary.
+a voice-to-text pipeline host for the lenovo/windows: capture → model →
+processors → overlay render + optional insertion. la.logos does not care
+what kind of text a pipeline produces or what kind of voice it receives;
+it owns the overlay, the capture, sending voice to a model, receiving
+text, running it through named processor stages, and rendering the last
+stage's output. dictation is one pipeline, not the product: hold a key,
+speak, release, light-touch cleaned text lands at the cursor in any app.
+inspired by wispr flow, built because wispr's metered words-per-week
+model is unacceptable at oz's dictation volume and its engine is
+cloud/proprietary.
 
 v1 is the simple clone. the stateful/context-aware layer (content vs aside vs command,
 "scratch that" scope, speaker awareness, verbatim mode — oz's 2026-12-01 spec) is roadmap

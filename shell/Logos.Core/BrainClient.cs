@@ -109,9 +109,12 @@ public sealed class BrainClient
             using var content = new ByteArrayContent(wav);
             content.Headers.ContentType =
                 new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
-            using var resp = await _http.PostAsync(
-                BaseUrl + "/commands/dictation.stop?chunked=1",
-                content, HttpCompletionOption.ResponseHeadersRead);
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post,
+                BaseUrl + "/commands/dictation.stop?chunked=1")
+                { Content = content };
+            using var resp = await _http.SendAsync(request,
+                HttpCompletionOption.ResponseHeadersRead);
             if (!resp.IsSuccessStatusCode)
             {
                 var body = await resp.Content.ReadAsStringAsync();
