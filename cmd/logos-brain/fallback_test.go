@@ -18,6 +18,7 @@ func TestResolveExplicitWins(t *testing.T) {
 func TestResolveLegacySettings(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("AppData", cfg) // windows UserConfigDir
 	dir := filepath.Join(cfg, "la-logos")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
