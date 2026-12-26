@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- compile-only subset of the deck's contracts assembly,
+       vendored so this repo builds outside the deck tree.
+       AssemblyName + AssemblyVersion are pinned to the deck's
+       identity (CasuDeck.Contracts, 0.1.0.0) so the module's
+       references resolve against the host's copy in the
+       default load context at runtime. the module project
+       references this with Private=false: it never ships in
+       the module artifact, and the host assembly is truth.
+       see Contracts.cs header for the drift risk. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <RootNamespace>CasuDeck.Contracts</RootNamespace>
+    <AssemblyName>CasuDeck.Contracts</AssemblyName>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

@@ -1,17 +1,17 @@
 # la.logos — spec v0.1
 
 name: la.logos (oz, 2026-12-17 16:19 CST, from his list: la.voce, la.mund, la.spreek,
-la.prat, la.steno, la.logia, la.logos). standalone v1 is la.logos; deck module is la.logos.
-same name both lives, no rename at port time.
+la.prat, la.steno, la.logia, la.logos).
 
 drafted 2026-12-17 from oz/tacitus discussion. research + decision log: `research.md`.
+module-first redesign ruled by oz 2026-12-25; provenance: `docs/provenance.md`.
 status: building. open questions settled by the lenovo bench (below); oz said
-make it happen 2026-12-24. slice 1 (the go brain) is built and vm-tested.
-slice 2 (the wpf shell against `docs/shell-contract.md`: caps gestures,
-winmm capture with pre-roll, overlay preview, paste insertion, tray +
-settings, brain attach-or-spawn) is built and ci-tested on windows.
-still owed: device proof on the lenovo (gesture feel, insertion in real
-apps, first real decode), oz's jargon dictation sample.
+make it happen 2026-12-24. slice 1 (the go brain) is built and vm-tested;
+first real decode verified on the lenovo 2026-12-25. slice 2 built a
+standalone wpf shell, retired by the module-first ruling; its pure logic
+(`shell/Logos.Core`) carries into the casu-deck module (`module/la.logos`),
+which is the surface now. still owed: device proof on the lenovo (gesture
+feel, insertion in real apps), oz's jargon dictation sample.
 
 ## what this is
 
@@ -24,10 +24,15 @@ v1 is the simple clone. the stateful/context-aware layer (content vs aside vs co
 "scratch that" scope, speaker awareness, verbatim mode — oz's 2026-12-01 spec) is roadmap
 for this same project, not a separate one. v1 must keep clean seams for it.
 
-ultimate home will probably be casu-deck as a `la.<something>` module. sequencing: standalone
-v1 first, port into deck later. portable parts (asr choice, cleanup brain as its own local
-service, take records, glossary) are designed deck-shaped from the start so the port is a
-move, not a rewrite. the standalone shell is disposable.
+home is casu-deck, as an injectable `la.logos` module from day one — the same
+shape as every other deck module, not a standalone shell that ports later.
+the module declares the brain as a dependency: the host starts the sidecar
+when the module loads, restarts it if it goes down while the module runs,
+and kills it when the module unloads. daemon/shell split, like the deck
+itself. updates pull through the module channel; installing own software
+never needs an ssh grant. until host dependency supervision exists deck-side,
+the module attach-or-spawns the brain itself and kills only a brain it
+spawned — interim shape, named in `docs/module-contract.md`.
 
 phone is later. phone dictation is a keyboard-replacement problem, a second product.
 
@@ -50,11 +55,13 @@ phone is later. phone dictation is a keyboard-replacement problem, a second prod
   keep longer (oz, 2026-12-17 16:21 CST). all local.
 - glossary: seeded + manual + learns from corrections. corrections become proposed
   additions oz approves, never silent writes.
-- integration: standalone v1, port into casu-deck later (probably; oz's qualifier kept).
-- shell: our own shell from the start. no handy fork, no handy probe.
-- stack (oz, 2026-12-17 16:21 CST): go brain + wpf shell, deck-shaped. a rust brain is a
+- integration: casu-deck module, injectable from day one, brain as declared
+  dependency with host-owned lifecycle (start on load, restart on crash while
+  running, kill on unload).
+- surface: our own module from the start. no handy fork, no handy probe.
+- stack (oz, 2026-12-17 16:21 CST): go brain + wpf module. a rust brain is a
   someday option if it ends up faster; the brain is a sidecar behind command endpoints, so
-  swapping its implementation language doesn't touch the shell or the registry.
+  swapping its implementation language doesn't touch the module or the registry.
 - command model (oz, 2026-12-17 16:12 CST): decouple keybinds from everything else —
   keybinds are a map to command endpoints. dictation adds commands to the registry, exposed
   to the keybind map and palette like everything else; the commands drive the dictation
@@ -64,25 +71,33 @@ phone is later. phone dictation is a keyboard-replacement problem, a second prod
   are commands; hold-to-speak is just button-pressed and button-released commands — the
   keybind layer maps press edge -> dictation.start, release edge -> dictation.stop. toggle
   is the same pair driven by alternating presses. no special lifecycle machinery in the
-  command model; edges are binds. standalone shell implements the same registry shape
-  so the deck port is registration, not rewiring.
+  command model; edges are binds. verified limit, 2026-12-25: the deck's
+  la.keybinds contract today is press-only chords that never suppress a key,
+  so caps hold/release/swallow is not expressible as a bind yet; the module
+  owns its caps hook (the la.keybinds precedent: a headless module owning its
+  hook) and declares dictation commands to the registry for palette/cheatsheet.
+  if la.keybinds grows press/release + suppress binds, the hook moves there.
 
 ## architecture
 
 three layers, same as research.md, with layer 3 as roadmap:
 
-1. capture + insertion (shell, disposable)
-   - global hotkey; hold-to-talk default, toggle supported. tap-vs-hold on one key
-     (short tap = toggle take, press-and-hold = push-to-talk) is a proposal to evaluate,
-     not decided.
+1. capture + insertion (casu-deck module, `module/la.logos`)
+   - caps lock gestures: hold = push-to-talk, tap = toggle, double-tap = caps,
+     esc cancels (gesture map below). module-owned hook swallowing caps edges
+     only; deck binds (double-alt prompt, ctrl+alt+win semantic layer) untouched.
    - pre-roll buffer (~500ms) so the first word isn't clipped.
    - live overlay preview: partial transcript + level meter + unmistakable recording
-     indicator. esc cancels and discards. generous max-take cap stops rather than records
-     forever.
+     indicator, code-built window registered with the shell (click-through,
+     ceremony/fullscreen policy shell-owned). generous max-take cap stops rather
+     than records forever.
    - insertion: clipboard paste with clipboard save/restore, key-injection fallback per app.
      insertion failure must be loud and recoverable (text stays available), never silent loss.
-   - hotkey must live peacefully next to casu-deck binds (double-alt prompt, ctrl+alt+win
-     semantic layer) even while standalone, so the deck port forces no relearn.
+   - settings are declared rows in the deck options surface; status rides the
+     bar chip + toasts. no tray icon, no settings window of its own.
+   - brain dependency declared in the module manifest with lifecycle
+     (start on load, restart on crash, kill on unload); host supervision is
+     the deck-side half, interim attach-or-spawn until it lands.
 
 2. asr + cleanup (the brain, portable, own local service)
    - local asr, resident model, never loaded per take. parakeet tdt 0.6b v3 int8
@@ -127,7 +142,7 @@ lowercase output, paste insertion with fallback, take history (text), seeded glo
 esc-cancel, recording indicator.
 
 out: state layer, speaker awareness, phone, per-app styles, snippets, verbatim/command modes
-beyond what falls out naturally, casu-deck integration, streaming insertion into apps.
+beyond what falls out naturally, streaming insertion into apps, standalone shell.
 
 ## open questions
 
@@ -140,13 +155,11 @@ beyond what falls out naturally, casu-deck integration, streaming insertion into
   cancels the just-started take and toggles caps instead; the overlay never appeared, so
   there's no flicker and no fragment. hold never flips caps state; the hook swallows caps
   presses so no gesture leaks a caps toggle except the deliberate double-tap.
-- shell size: settled 2026-12-25, measured in ci. framework-dependent
-  `logos-shell.exe` is 0.21mb (8.04mb folder with the brain beside it) and
-  needs the .net 8 desktop runtime present; self-contained single-file
-  compressed is 64.78mb (72.65mb with native dlls), no runtime needed —
-  the casu-deck ~70mb shape, because it is the .net runtime. trimming wpf
-  is not safely supported (reflection/xaml), don't. framework-dependent
-  is the default; runtime presence on the lenovo is a device check.
+- module size: the module is a dll riding the deck host's runtime, like
+  every other module — no runtime of its own to ship. the retired standalone
+  shell measured 0.21mb framework-dependent / 64.78mb self-contained in ci
+  2026-12-25, and the lenovo has no shared .net runtime, which is part of
+  why standalone was the wrong shape.
 - asr model: settled 2026-12-21 lenovo bench (eval/lenovo-report.md). parakeet tdt 0.6b
   v3 int8 via sherpa-onnx, 4 threads (beats 6), resident (~879mb rss, load ~3.7s).
   warm decode: 5s take 0.50s, 10s ~0.92s, 15s ~1.45s. <1s key-release-to-text met for

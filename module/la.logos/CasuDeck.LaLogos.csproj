@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- la.logos: casu-deck module form of the dictation
+       shell. the standalone shell under shell/ stays in
+       tree as reference and is retired; this module is
+       the surface that ships into the deck. contracts
+       reference is the vendored compile-only subset
+       (Private=false, never ships; host assembly is
+       truth). Logos.Core ships beside the module dll as
+       a private dependency, which the host's collectible
+       load context resolves from the module directory.
+       version per-artifact, ci stamps like other modules. -->
+  <PropertyGroup>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <AssemblyName>CasuDeck.LaLogos</AssemblyName>
+    <RootNamespace>CasuDeck.LaLogos</RootNamespace>
+    <Version>0.1.0</Version>
+    <ModuleVersion>0.1.0</ModuleVersion>
+    <ModuleBuild>0</ModuleBuild>
+    <ModuleHistoryUrl></ModuleHistoryUrl>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\CasuDeck.Contracts.Reference\CasuDeck.Contracts.Reference.csproj" Private="false"
+                      GlobalPropertiesToRemove="Version;InformationalVersion" />
+    <ProjectReference Include="..\..\shell\Logos.Core\Logos.Core.csproj"
+                      GlobalPropertiesToRemove="Version;InformationalVersion" />
+  </ItemGroup>
+  <!-- manifest: casu-deck-module/v1 plus a "dependencies"
+       array declaring the brain sidecar. no host dependency
+       declaration/supervision exists yet (deck-side relay
+       item), and the host manifest parser reads only the
+       keys it knows, so the extra array is inert today;
+       it is the declaration the future host supervisor
+       consumes, and until then the module does
+       attach-or-spawn itself and kills only a brain it
+       spawned, on Drain. keep the json valid: one line,
+       quotes escaped for msbuild. -->
+  <Target Name="GenerateModuleManifest" AfterTargets="Publish">
+    <GetFileHash Files="$(PublishDir)CasuDeck.LaLogos.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="LaLogosDllSha256" />
+    </GetFileHash>
+    <WriteLinesToFile
+        File="$(PublishDir)module.json"
+        Lines="{&quot;schema&quot;:&quot;casu-deck-module/v1&quot;,&quot;id&quot;:&quot;la.logos&quot;,&quot;version&quot;:&quot;$(ModuleVersion)&quot;,&quot;build&quot;:$(ModuleBuild),&quot;history_url&quot;:&quot;$(ModuleHistoryUrl)&quot;,&quot;contract_version&quot;:15,&quot;assembly&quot;:&quot;CasuDeck.LaLogos.dll&quot;,&quot;entry_type&quot;:&quot;CasuDeck.LaLogos.LogosModule&quot;,&quot;sha256&quot;:&quot;$([System.String]::Copy('$(LaLogosDllSha256)').ToLowerInvariant())&quot;,&quot;dependencies&quot;:[{&quot;id&quot;:&quot;logos-brain&quot;,&quot;kind&quot;:&quot;sidecar&quot;,&quot;command&quot;:&quot;logos-brain.exe&quot;,&quot;command_location&quot;:&quot;beside module&quot;,&quot;health&quot;:&quot;http://127.0.0.1:47841/status&quot;,&quot;lifecycle&quot;:[&quot;start-on-module-load&quot;,&quot;restart-on-crash-while-module-running&quot;,&quot;kill-on-module-unload&quot;]}]}"
+        Overwrite="true" />
+  </Target>
+</Project>

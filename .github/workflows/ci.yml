@@ -38,11 +38,26 @@ jobs:
           -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
           -o publish/self-contained
 
+      # casu-deck module: framework-dependent dll + Logos.Core
+      # beside it + generated module.json (contract 15,
+      # dependencies declares the brain sidecar). contracts
+      # reference is compile-only and must not appear here.
+      - name: publish casu-deck module
+        run: >
+          dotnet publish module/la.logos/CasuDeck.LaLogos.csproj -c Release
+          -o publish/module
+
       - name: publish brain windows binary
         run: go build -o publish/framework-dependent/logos-brain.exe ./cmd/logos-brain
         env:
           GOOS: windows
           GOARCH: amd64
+
+      # brain beside the module dll, matching the manifest's
+      # declared sidecar command location
+      - name: place brain beside module
+        shell: pwsh
+        run: Copy-Item publish/framework-dependent/logos-brain.exe publish/module/logos-brain.exe
 
       - name: publish sizes
         shell: pwsh
@@ -57,6 +72,22 @@ jobs:
             Add-Content $env:GITHUB_STEP_SUMMARY "- $line"
             $files | ForEach-Object { Write-Host ("  {0} {1:N0} bytes" -f $_.Name, $_.Length) }
           }
+          $moduleFiles = Get-ChildItem "publish/module" -Recurse -File
+          $moduleTotal = ($moduleFiles | Measure-Object Length -Sum).Sum
+          $moduleDll = Get-Item "publish/module/CasuDeck.LaLogos.dll"
+          $moduleLine = "module: total {0:N2} mb, CasuDeck.LaLogos.dll {1:N2} mb, {2} files" -f `
+            ($moduleTotal / 1MB), ($moduleDll.Length / 1MB), $moduleFiles.Count
+          Write-Host $moduleLine
+          Add-Content $env:GITHUB_STEP_SUMMARY "- $moduleLine"
+          $moduleFiles | ForEach-Object { Write-Host ("  {0} {1:N0} bytes" -f $_.Name, $_.Length) }
+          if (Test-Path "publish/module/CasuDeck.Contracts.dll") {
+            throw "contracts reference shipped in module artifact; it must stay compile-only"
+          }
+          $manifest = Get-Content "publish/module/module.json" -Raw | ConvertFrom-Json
+          if ($manifest.id -ne "la.logos" -or $manifest.contract_version -ne 15) {
+            throw "module.json id/contract_version wrong: $($manifest.id) / $($manifest.contract_version)"
+          }
+          Write-Host "module.json: id $($manifest.id), contract $($manifest.contract_version), dependencies $($manifest.dependencies.Count)"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -66,3 +97,7 @@ jobs:
         with:
           name: logos-shell-self-contained
           path: publish/self-contained
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logos-module
+          path: publish/module

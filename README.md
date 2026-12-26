@@ -5,13 +5,16 @@ release, and lightly cleaned lowercase text lands at the cursor in
 whatever app you are using. no word caps and no cloud — audio never
 leaves the machine.
 
-**status: brain and shell are built; device proof is owed.** the go
-brain serves the dictation command endpoints with resident speech
-recognition, cleanup, take history, and the glossary. the wpf shell
+**status: brain built and decode-verified on the target laptop;
+casu-deck module is the surface, device proof owed.** la.logos is an
+injectable casu-deck module with a declared dependency: the go brain
+sidecar serves the dictation command endpoints with resident speech
+recognition, cleanup, take history, and the glossary, and the module
 owns the caps lock gestures, capture, overlay, and text insertion,
-driving the brain over `docs/shell-contract.md`. both halves build
-and test in ci on windows; neither has run on the target laptop yet,
-so there is no download — build from source below.
+driving the brain over `docs/module-contract.md`. both halves build
+and test in ci on windows. there is no standalone download — the
+module installs through the deck's module channel once that channel
+exists deck-side.
 
 ## why
 
@@ -24,15 +27,15 @@ usage limit.
 
 ## how it works
 
-- **shell** (`shell/`, windows, wpf): caps lock gestures — hold to
-  talk, tap to toggle, double-tap for actual caps lock, esc cancels —
-  with ~500ms pre-roll, a live overlay preview (windowed 12s
-  re-decode every ~2s), and text insertion at the cursor via
+- **module** (`module/la.logos`, casu-deck): caps lock gestures — hold
+  to talk, tap to toggle, double-tap for actual caps lock, esc
+  cancels — with ~500ms pre-roll, a live overlay preview (windowed
+  12s re-decode every ~2s), and text insertion at the cursor via
   clipboard paste with save/restore and a key-injection fallback.
   capture is winmm at 16khz mono, always open into a discarded ring
   buffer so the pre-roll is warm; nothing is stored or sent until a
-  take stops. the shell is disposable by design; a future casu-deck
-  module drives the same brain endpoints.
+  take stops. settings are declared rows in deck options; brain
+  health rides the bar chip and toasts.
 - **brain** (`cmd/logos-brain`, go, loopback only): dictation as
   commands in a registry — press edge is `dictation.start`, release
   edge is `dictation.stop` — plus preview, take history, and glossary
@@ -57,26 +60,23 @@ usage limit.
 
 ## run it
 
-the shell attaches to a brain already answering on
-`http://127.0.0.1:47841`, or spawns `logos-brain.exe` sitting beside
-it. settings (brain url, max take, overlay, model dir, python) live
-in `%AppData%\la-logos\settings.json`, editable from the tray icon.
-
-publish sizes, measured in ci (windows, net8.0):
-
-- framework-dependent: `logos-shell.exe` 0.21mb; the whole folder
-  with `logos-brain.exe` beside it is 8.04mb. needs the .net 8
-  desktop runtime installed — check with `dotnet --list-runtimes`
-  for `Microsoft.WindowsDesktop.App 8.x`; if it is missing the shell
-  will not start, use the self-contained build instead.
-- self-contained single-file, compressed: `logos-shell.exe`
-  64.78mb, 72.65mb with its native dlls. no runtime needed. the
-  size is the .net runtime, same as casu-deck's ~70mb; there is no
-  trimming wpf safely, so framework-dependent is the default.
+the module declares the brain as a dependency in its manifest:
+host starts it on module load, restarts it if it goes down while the
+module runs, kills it on unload. until host dependency supervision
+lands deck-side, the module attach-or-spawns the brain itself —
+attach if `http://127.0.0.1:47841` answers, spawn `logos-brain.exe`
+beside the module if not, kill only a brain it spawned. settings
+(brain url, max take, overlay, model dir, python) are declared rows
+in deck options, section `logos`.
 
 ```
-dotnet publish shell/Logos.Shell -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+dotnet publish module/la.logos -c Release
 ```
+
+publish emits `CasuDeck.LaLogos.dll` + `Logos.Core.dll` +
+`module.json` (hash-pinned manifest with the brain dependency
+declared). the module is a dll riding the deck host's runtime, like
+every other deck module; there is no standalone exe.
 
 ## run the brain alone
 
@@ -90,7 +90,7 @@ the worker needs `sherpa-onnx` in the python named by `-python`
 asr-models release. without `-model-dir` the brain still serves
 cleanup, takes, and glossary, and dictation stops fail loudly with
 the audio kept. `-fake-asr "some text"` scripts every transcript,
-for trying a shell without a model. flags: `-addr` (loopback only,
+for trying the module without a model. flags: `-addr` (loopback only,
 default `127.0.0.1:47841`), `-data`, `-asr-worker`, `-threads`
 (default 4).
 
@@ -102,10 +102,14 @@ dotnet test shell/Logos.Core.Tests
 ## structure
 
 - `cmd/logos-brain/` — the brain binary.
-- `shell/Logos.Shell/` — the wpf shell: caps hook, capture, overlay,
-  insertion, tray, settings.
-- `shell/Logos.Core/` — pure shell logic: gesture state machine,
-  pre-roll/window wav slicing, insertion planner, brain client.
+- `module/la.logos/` — the casu-deck module: caps hook, capture,
+  overlay, insertion, brain dependency declaration.
+- `module/CasuDeck.Contracts.Reference/` — compile-only contracts
+  subset for building outside the deck repo; never shipped.
+- `shell/Logos.Core/` — pure logic shared by module and retired
+  shell: gesture state machine, pre-roll/window wav slicing,
+  insertion planner, brain client.
+- `shell/Logos.Shell/` — retired standalone shell, reference only.
 - `shell/Logos.Core.Tests/` — core unit tests.
 - `internal/cleanup/` — rules, glossary, divergence check; ported
   from the measured eval code, thresholds unchanged.
@@ -113,8 +117,9 @@ dotnet test shell/Logos.Core.Tests
 - `internal/store/` — take records, audio retention, glossary file.
 - `internal/server/` — command endpoints and registry.
 - `asr/parakeet_worker.py` — resident parakeet worker, json lines.
-- `docs/shell-contract.md` — what the shell drives: commands, caps
-  gestures, overlay shape.
+- `docs/module-contract.md` — module + brain dependency contract:
+  commands, caps gestures, overlay shape, lifecycle.
+- `docs/provenance.md` — rulings and superseded shapes.
 - `spec.md` — design spec: decisions, architecture, v1 scope.
 - `research.md` — research on Wispr Flow and the clone plan.
 - `eval/` — the evaluation spike: benchmark scripts and reports
