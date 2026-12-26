@@ -72,3 +72,14 @@ current rule only; this file keeps the quotes and dates.
   transcription; ipa-words likewise insert-capable. sink flipped
   overlay → insert for both, superseding the overlay-only toy shape
   above.
+- 2026-12-26 ~07:40 cst, oz: streaming model dir set in settings
+  but brain spawned before it, toast said not set, dictation key
+  then stopped starting. oz: "the brain needs to be able to have
+  control messages sent to it to tell it to load or unload
+  certain things or like enable or disable certain things
+  because I don't want to have to restart it just to fucking do
+  something like this". tacitus trace: failed streaming start
+  left gesture machine in toggle-recording; caps press read as
+  toggle-stop of the dead take. fixes: POST /control
+  load/unload/enable/disable + module settings sync; abort/reset
+  on any pipeline start failure.

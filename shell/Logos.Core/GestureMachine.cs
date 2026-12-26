@@ -141,6 +141,35 @@ public sealed class GestureMachine
         }
     }
 
+    // abort a take whose brain start failed (oz
+    // 2026-12-26: streaming start failure wedged the
+    // machine in toggle-recording, so the next caps
+    // press read as toggle-stop of the dead take and
+    // dictation never started). key still physically
+    // down (Pressed/HoldRecording): swallow its release.
+    // toggle states: straight to idle. idle/swallow:
+    // nothing to reset.
+    public GestureAction Abort()
+    {
+        switch (State)
+        {
+            case GestureState.Pressed:
+            case GestureState.HoldRecording:
+                State = GestureState.SwallowRelease;
+                break;
+            case GestureState.TapPending:
+            case GestureState.ToggleRecording:
+                State = GestureState.Idle;
+                break;
+            default:
+                return GestureAction.None;
+        }
+        var action = GestureAction.None;
+        if (OverlayVisible) action |= GestureAction.HideOverlay;
+        OverlayVisible = false;
+        return action;
+    }
+
     public GestureAction EscDown(long nowMs)
     {
         if (!Recording) return GestureAction.None;

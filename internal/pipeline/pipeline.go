@@ -48,6 +48,11 @@ type Definition struct {
 	// unavailable pipeline fails loud with Reason.
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+	// Enabled is the runtime control switch (oz
+	// 2026-12-26): disable refuses starts without
+	// unloading the model; enable restores. distinct
+	// from Available (model resident or not).
+	Enabled bool `json:"enabled"`
 }
 
 // StageOutput is one processor stage's output on a take.
@@ -131,6 +136,7 @@ func (r *Registry) Register(def Definition) error {
 		}
 	}
 	def.Insert = def.Sink == SinkInsert
+	def.Enabled = true
 	r.pipelines[def.ID] = def
 	r.order = append(r.order, def.ID)
 	return nil
@@ -147,6 +153,19 @@ func (r *Registry) SetAvailable(id string, available bool, reason string) error 
 	}
 	def.Available = available
 	def.Reason = reason
+	r.pipelines[id] = def
+	return nil
+}
+
+// SetEnabled flips the runtime control switch.
+func (r *Registry) SetEnabled(id string, enabled bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	def, ok := r.pipelines[id]
+	if !ok {
+		return fmt.Errorf("unknown pipeline %q", id)
+	}
+	def.Enabled = enabled
 	r.pipelines[id] = def
 	return nil
 }

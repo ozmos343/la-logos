@@ -170,8 +170,8 @@ namespace CasuDeck.LaLogos
                 Default = "",
                 Help = "parakeet model directory for " +
                     "the brain dependency; empty means " +
-                    "asr unavailable; applies on brain " +
-                    "restart",
+                    "asr unavailable; applies live " +
+                    "via brain control message",
             },
             new ModuleSettingsRowDescriptor
             {
@@ -185,7 +185,8 @@ namespace CasuDeck.LaLogos
                     "(model.int8.onnx + tokens.txt) for " +
                     "the phoneme/ipa-words pipelines; " +
                     "empty means those pipelines are " +
-                    "unavailable; applies on brain restart",
+                    "unavailable; applies live via " +
+                    "brain control message",
             },
             new ModuleSettingsRowDescriptor
             {
@@ -199,8 +200,8 @@ namespace CasuDeck.LaLogos
                     "directory (encoder/decoder/joiner " +
                     "chunk-16-left-128 int8 + tokens.txt) " +
                     "for the streaming pipeline; empty " +
-                    "means unavailable; applies on brain " +
-                    "restart",
+                    "means unavailable; applies live " +
+                    "via brain control message",
             },
             new ModuleSettingsRowDescriptor
             {
@@ -223,7 +224,8 @@ namespace CasuDeck.LaLogos
                 Kind = "text",
                 Default = "python",
                 Help = "python for the brain's asr " +
-                    "worker; applies on brain restart",
+                    "worker; applies live via brain " +
+                    "control message on next model load",
             },
         };
 
@@ -409,6 +411,10 @@ namespace CasuDeck.LaLogos
 
             _host.Log("la.logos activate: timers up");
             _ = Task.Run(CheckBrainAsync);
+            // brain may have spawned before ini model
+            // dirs were set: sync them live (control
+            // load), no restart (oz 2026-12-26).
+            _ = SyncModelControlAsync(all: true);
             _host.Log("la.logos active (mic starting" +
                 ", brain dependency " +
                 _host.GetDependencyState(
@@ -425,6 +431,7 @@ namespace CasuDeck.LaLogos
             var maxTakeChanged =
                 next.MaxTakeSeconds !=
                 _settings.MaxTakeSeconds;
+            var prev = _settings;
             _settings = next;
 
             if (brainUrlChanged)
@@ -445,15 +452,17 @@ namespace CasuDeck.LaLogos
             }
             if (!_settings.OverlayEnabled)
                 _overlay?.Hide();
-            // model_dir/python reach the brain as ini arg
-            // placeholders at its next (re)start; a running
-            // brain is not restarted under the user for a
-            // settings edit.
+            // model dirs/python apply live: control
+            // load/unload messages to the running brain,
+            // never a restart for a settings edit (oz
+            // 2026-12-26). ini arg placeholders still seed
+            // the next spawn.
             _host.Log("la.logos config re-read (brain " +
                 _settings.BrainUrl + ", max take " +
                 _settings.MaxTakeSeconds + "s, overlay " +
                 (_settings.OverlayEnabled ? "on" : "off") +
-                "; model/python apply on brain restart)");
+                "; model dirs sync live via control)");
+            _ = SyncModelControlAsync(prev: prev);
             if (brainUrlChanged && _active)
                 _ = CheckBrainAsync();
         }
@@ -674,6 +683,52 @@ namespace CasuDeck.LaLogos
                         .TotalSeconds);
             _peak *= 0.7;
 
+        }
+
+        // model control sync: settings model dirs ->
+        // brain control load (dir set) / unload (dir
+        // cleared), per pipeline model. phoneme +
+        // ipa-words share zipa: one message on phoneme
+        // covers both. failures toast plainly; the
+        // pipeline stays unavailable with brain reason.
+        private async Task SyncModelControlAsync(
+            ShellSettings? prev = null, bool all = false)
+        {
+            var rows = new[]
+            {
+                ("dictation", _settings.ModelDir,
+                    prev?.ModelDir),
+                ("phoneme", _settings.PhonemeModelDir,
+                    prev?.PhonemeModelDir),
+                ("streaming",
+                    _settings.StreamingModelDir,
+                    prev?.StreamingModelDir),
+            };
+            foreach (var (pipeline, dir, old) in rows)
+            {
+                if (!all && dir == old
+                    && _settings.Python == prev?.Python)
+                    continue;
+                if (all && string.IsNullOrWhiteSpace(dir))
+                    continue;
+                var result = string.IsNullOrWhiteSpace(dir)
+                    ? await _brain.ControlAsync(
+                        "unload", pipeline)
+                    : await _brain.ControlAsync(
+                        "load", pipeline, dir,
+                        _settings.Python);
+                if (_drained) return;
+                if (!result.Ok)
+                    Post(() => Toast(
+                        "la.logos: " + pipeline +
+                        " model not loaded",
+                        result.Error, error: true));
+                else
+                    _host?.Log("la.logos control " +
+                        (string.IsNullOrWhiteSpace(dir)
+                            ? "unload " : "load ") +
+                        pipeline + " ok");
+            }
         }
 
         // brain readiness is read, never managed: the host
@@ -900,23 +955,45 @@ namespace CasuDeck.LaLogos
             var target = Native.ForegroundApp();
             var brain = _brain;
             var pipeline = _takePipeline;
-            _startTask = Task.Run(async () =>
+            var startTask = Task.Run(async () =>
             {
                 var start = await brain.StartAsync(
                     "hold", target, pipeline);
                 if (!start.Ok && !_drained)
                 {
-                    Post(() => Toast(
-                        "la.logos: " + pipeline +
-                        " did not start",
-                        start.Error +
-                        " — check the pipeline's model " +
-                        "directory setting, then restart " +
-                        "the brain.",
-                        error: true));
+                    Post(() =>
+                    {
+                        // failed start resets gesture/
+                        // session state (oz 2026-12-26:
+                        // streaming failure wedged toggle
+                        // state, caps press then stopped
+                        // the dead take instead of
+                        // starting dictation). only if
+                        // this take is still the live one.
+                        if (_capturingTake
+                            && _takePipeline == pipeline)
+                        {
+                            _capturingTake = false;
+                            Apply(_edges?.AbortTake()
+                                ?? GestureAction.None);
+                            _overlay?.Hide();
+                            SyncEscArmed();
+                            UpdateChip();
+                        }
+                        Toast(
+                            "la.logos: " + pipeline +
+                            " did not start",
+                            start.Error +
+                            " — check the pipeline's " +
+                            "model directory setting; " +
+                            "setting it loads the model " +
+                            "live, no brain restart.",
+                            error: true);
+                    });
                 }
                 return start;
             });
+            _startTask = startTask;
         }
 
         private async Task PreviewAsync()

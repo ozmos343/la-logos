@@ -83,18 +83,29 @@ func main() {
 		log.Printf("model/python from %s fallback (ini seeding lands after first dependency spawn): model-dir=%s python=%s", source, model, py)
 	}
 	recognizer := buildRecognizer(*fakeText, model, *worker, py, *threads, dir)
-	defer recognizer.Close()
 
 	srv, err := server.New(st, recognizer, filepath.Join(dir, "tmp"))
 	if err != nil {
 		log.Fatal(err)
 	}
+	// runtime control messages (oz 2026-12-26): model
+	// dirs set in settings load live, no brain restart.
+	// boot dirs seed the configs so bare load reloads.
+	srv.RegisterModelLoader(
+		func(ctx context.Context, name, modelDir, python string, threads int) (asr.Recognizer, error) {
+			return loadModel(name, modelDir, python, threads,
+				*worker, dir, *fakeText, *fakeStream)
+		},
+		map[string]server.ModelConfig{
+			"parakeet":            {ModelDir: model, Python: py, Threads: *threads},
+			"zipa":                {ModelDir: *phonemeDir, Python: py, Threads: *phonemeThreads},
+			"zipformer-streaming": {ModelDir: *streamingDir, Python: py, Threads: *streamingThreads},
+		})
 	// phoneme model registers under its pipeline model
 	// name when wired; absent, phoneme/ipa-words stay
 	// defined-but-unavailable and fail loud at start.
 	if *phonemeDir != "" {
 		if zipa := buildZipaRecognizer(*phonemeDir, py, *phonemeThreads, dir); zipa != nil {
-			defer zipa.Close()
 			srv.RegisterModel("zipa", zipa)
 			log.Printf("phoneme model registered (zipa, %s)", *phonemeDir)
 		}
@@ -102,7 +113,6 @@ func main() {
 
 	if *streamingDir != "" || *fakeStream {
 		if sw := buildStreamingRecognizer(*streamingDir, py, *streamingThreads, dir, *fakeStream); sw != nil {
-			defer sw.Close()
 			srv.RegisterModel("zipformer-streaming", sw)
 			log.Printf("streaming model registered (zipformer-streaming, %s)", *streamingDir)
 		}
@@ -205,4 +215,46 @@ func buildStreamingRecognizer(modelDir, python string, threads int, dataDir stri
 		return nil
 	}
 	return &asr.StreamingWorker{Worker: w}
+}
+
+// loadModel is the control-message loader: dispatch
+// table by model name, unknown fails loud. failure
+// returns an error and leaves prior state untouched
+// (server guarantees); success replaces the resident
+// worker, which the server closes.
+func loadModel(name, modelDir, python string, threads int, worker, dataDir, fakeText string, fakeStream bool) (asr.Recognizer, error) {
+	if python == "" {
+		python = "python"
+	}
+	switch name {
+	case "parakeet":
+		if threads <= 0 {
+			threads = 4
+		}
+		rec := buildRecognizer(fakeText, modelDir, worker, python, threads, dataDir)
+		if un, ok := rec.(asr.Unavailable); ok {
+			return nil, fmt.Errorf("%s", un.Reason)
+		}
+		return rec, nil
+	case "zipa":
+		if threads <= 0 {
+			threads = 2
+		}
+		rec := buildZipaRecognizer(modelDir, python, threads, dataDir)
+		if rec == nil {
+			return nil, fmt.Errorf("zipa worker failed to start from %s (see brain log)", modelDir)
+		}
+		return rec, nil
+	case "zipformer-streaming":
+		if threads <= 0 {
+			threads = 1
+		}
+		rec := buildStreamingRecognizer(modelDir, python, threads, dataDir, fakeStream)
+		if rec == nil {
+			return nil, fmt.Errorf("streaming worker failed to start from %s (see brain log)", modelDir)
+		}
+		return rec, nil
+	default:
+		return nil, fmt.Errorf("unknown model %q", name)
+	}
 }

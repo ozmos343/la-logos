@@ -65,6 +65,16 @@ public sealed class HoldEdges
             CurrentPipeline = Pipelines.Get(pipelineId).PipelineId;
     }
 
+    // failed pipeline start: reset gesture/session state
+    // so the next press (caps dictation included) starts
+    // clean instead of stopping the dead take.
+    public GestureAction AbortTake()
+    {
+        var action = _gestures.Abort();
+        CurrentPipeline = Pipelines.DefaultId;
+        return action;
+    }
+
     // conditional esc is armed exactly while a take is
     // recording: esc cancels the take and never reaches
     // the foreground app; disarmed, esc is untouched.

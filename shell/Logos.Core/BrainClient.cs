@@ -193,6 +193,52 @@ public sealed class BrainClient
         }
     }
 
+    public sealed record ControlResult(bool Ok, string Error);
+
+    // brain control message (oz 2026-12-26): load /
+    // unload / enable / disable a pipeline's model at
+    // runtime, no brain restart. model_dir set in
+    // settings -> load; cleared -> unload.
+    public async Task<ControlResult> ControlAsync(
+        string action, string pipeline,
+        string modelDir = "", string python = "")
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(new
+            {
+                action,
+                pipeline,
+                model_dir = modelDir ?? "",
+                python = python ?? "",
+            });
+            using var content = new StringContent(
+                json, Encoding.UTF8, "application/json");
+            using var resp = await _http.PostAsync(
+                BaseUrl + "/control", content);
+            if (resp.IsSuccessStatusCode)
+                return new ControlResult(true, "");
+            var body = await resp.Content.ReadAsStringAsync();
+            var error = body;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                error = GetString(doc.RootElement, "error");
+                if (error.Length == 0) error = body;
+            }
+            catch { }
+            return new ControlResult(false,
+                "control " + action + " " + pipeline +
+                " failed: " + error);
+        }
+        catch (Exception ex)
+        {
+            return new ControlResult(false,
+                "control " + action + " " + pipeline +
+                " failed: " + ex.Message);
+        }
+    }
+
     public async Task CancelAsync(string pipeline = "dictation")
     {
         try
@@ -281,7 +327,9 @@ public sealed class ShellSettings
     // parakeet's full-take decode. default off: backspace
     // replacement in a live document is opt-in.
     public bool StreamingFinalReplace { get; set; } = false;
-    public string ModelDir { get; set; } = "";   // passed to a spawned brain; empty = brain decides
+    public string ModelDir { get; set; } = "";   // parakeet dir; control-loaded live
+    public string PhonemeModelDir { get; set; } = "";
+    public string StreamingModelDir { get; set; } = "";
     public string Python { get; set; } = "python";
 
     public string ToJson() => JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });

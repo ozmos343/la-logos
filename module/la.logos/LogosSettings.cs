@@ -54,6 +54,14 @@ namespace CasuDeck.LaLogos
             if (TryGet(values, "model_dir", out var modelDir))
                 settings.ModelDir = modelDir;
 
+            if (TryGet(values, "phoneme_model_dir",
+                    out var phonemeDir))
+                settings.PhonemeModelDir = phonemeDir;
+
+            if (TryGet(values, "streaming_model_dir",
+                    out var streamingDir))
+                settings.StreamingModelDir = streamingDir;
+
             if (TryGet(values, "python", out var python)
                 && python.Length > 0)
                 settings.Python = python;

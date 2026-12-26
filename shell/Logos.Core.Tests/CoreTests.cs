@@ -546,4 +546,56 @@ public class PipelineTests
         Assert.True(st.Insert);
         Assert.Contains("logos.ipa-words", HoldEdges.CommandIds);
     }
+
+    [Fact]
+    public void FailedStreamingStartThenCapsStartsDictation()
+    {
+        // oz 2026-12-26: streaming start failed (model
+        // dir not in brain at spawn), then caps no longer
+        // started dictation -- the dead take sat in
+        // toggle-recording and caps press read as its
+        // toggle-stop. abort on start failure resets.
+        var edges = new HoldEdges(new GestureMachine());
+        Assert.Equal(GestureAction.StartTake,
+            edges.Dispatch("logos-streaming", 0));
+        edges.Dispatch("logos-streaming-release", 100);
+        // tap -> toggle take running, start fails async.
+        edges.AbortTake();
+        Assert.False(edges.Gestures.Recording);
+        Assert.False(edges.EscArmed);
+        Assert.Equal("dictation", edges.CurrentPipeline);
+        // caps press starts dictation, not a stop.
+        Assert.Equal(GestureAction.StartTake,
+            edges.Dispatch(HoldEdges.PressAction, 5000));
+        Assert.Equal("dictation", edges.CurrentPipeline);
+        edges.Gestures.Tick(5400); // hold, overlay up
+        Assert.Equal(GestureAction.StopTake
+                | GestureAction.HideOverlay,
+            edges.Dispatch(HoldEdges.ReleaseAction, 7000));
+    }
+
+    [Theory]
+    [InlineData("logos-streaming")]
+    [InlineData("logos-phoneme")]
+    [InlineData("logos-ipa-words")]
+    [InlineData("logos-hold")]
+    public void FailedHoldStartSwallowsReleaseThenCapsWorks(
+        string press)
+    {
+        // start fails while key still down: release is
+        // swallowed, machine idle after, caps works.
+        var edges = new HoldEdges(new GestureMachine());
+        edges.Dispatch(press, 0);
+        edges.Gestures.Tick(400); // hold, overlay up
+        var abort = edges.AbortTake();
+        Assert.True(abort.HasFlag(
+            GestureAction.HideOverlay));
+        Assert.False(edges.Gestures.Recording);
+        Assert.Equal(GestureAction.None,
+            edges.Dispatch(press + "-release", 900));
+        Assert.Equal(GestureState.Idle,
+            edges.Gestures.State);
+        Assert.Equal(GestureAction.StartTake,
+            edges.Dispatch(HoldEdges.PressAction, 2000));
+    }
 }

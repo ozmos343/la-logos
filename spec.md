@@ -86,6 +86,19 @@ whichever pipeline the bind names.
   overlay, models swap by task behind the recognizer interface.
 - take records carry the pipeline id and per-stage outputs; retention
   rules below apply per pipeline.
+- brain control messages (oz 2026-12-26): `POST /control`
+  load/unload/enable/disable pipelines and models at runtime, no
+  brain restart. a model dir set in settings sends load and the
+  pipeline becomes available live; clearing it unloads; enable/
+  disable gates starts without unloading the model. failed load
+  leaves prior state untouched; load/unload under a running take
+  on that model refuses. module syncs model dirs on activate and
+  on settings change.
+- failed pipeline start resets gesture/session state (oz
+  2026-12-26): a start failure on any pipeline aborts the take
+  state (key still down: release swallowed; toggle: idle) so the
+  next press — caps dictation included — starts clean instead of
+  stopping the dead take.
 
 ## decisions (oz, 2026-12-17)
 

@@ -69,6 +69,10 @@ type Server struct {
 	// registered is unavailable and fails loud at start.
 	pipelines *pipeline.Registry
 	models    map[string]asr.Recognizer
+	// loader + last load config per model: runtime
+	// control messages (control.go), no brain restart.
+	loader       ModelLoader
+	modelConfigs map[string]ModelConfig
 	// tmpDir holds wav bodies while the recognizer reads them.
 	tmpDir string
 
@@ -148,6 +152,7 @@ func (s *Server) Handler() http.Handler {
 	// same dispatch table as every other pipeline.
 	mux.HandleFunc("POST /commands/{command}", s.handleCommand)
 	mux.HandleFunc("POST /cleanup", s.handleCleanup)
+	mux.HandleFunc("POST /control", s.handleControl)
 	mux.HandleFunc("GET /takes", s.handleTakes)
 	mux.HandleFunc("GET /takes/{id}", s.handleTake)
 	mux.HandleFunc("POST /takes/{id}/pin", s.handlePin)
@@ -253,6 +258,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, def pipelin
 	}
 	if req.Pipeline != "" && req.Pipeline != def.ID {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("pipeline %q does not match command pipeline %q", req.Pipeline, def.ID))
+		return
+	}
+	if !def.Enabled {
+		writeError(w, http.StatusServiceUnavailable, fmt.Errorf("pipeline %q disabled by control message; enable it to start", def.ID))
 		return
 	}
 	if !def.Available {
@@ -755,6 +764,10 @@ func (s *Server) handleStopStreaming(w http.ResponseWriter, r *http.Request, rec
 // the preview reads like the final text will. Cadence is the shell's
 // (every ~2s or on pause; 1s cadence saturates a core, measured).
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request, def pipeline.Definition) {
+	if !def.Enabled {
+		writeError(w, http.StatusServiceUnavailable, fmt.Errorf("pipeline %q disabled by control message; enable it to start", def.ID))
+		return
+	}
 	if !def.Available {
 		writeError(w, http.StatusServiceUnavailable, fmt.Errorf("pipeline %q unavailable: %s", def.ID, def.Reason))
 		return
