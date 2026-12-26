@@ -42,6 +42,32 @@ spawns or kills it. shape in `docs/module-contract.md`.
 
 phone is later. phone dictation is a keyboard-replacement problem, a second product.
 
+## pipelines
+
+a pipeline is a definition: a model plus an ordered list of named
+processor stages (text-in/text-out) plus a sink. the brain's endpoints
+are pipeline definitions, not dictation endpoints; processors are named
+stages the registry can enumerate; the overlay renders whatever the
+last stage emits; insertion is optional per pipeline. a keybind selects
+a pipeline, not just start/stop — press/release/esc/enter gestures drive
+whichever pipeline the bind names.
+
+- dictation (default, built): parakeet → cleanup (glossary/rules,
+  divergence check, deterministic lowercase) → overlay preview +
+  insert at cursor on release.
+- phoneme toy (first alternate, proves the model): phoneme recognizer →
+  ipa → overlay only, nothing inserted anywhere. live phoneme stream
+  as oz speaks, bacalima-shaped but realtime. pure toy; model choice
+  needs a bench (size/latency/resident cost beside parakeet) before build.
+- ipa→words (alternate): phoneme model → ipa → nearest-english-words
+  processor → overlay. the madness is the point; no accuracy claim.
+- processors compose freely: any stage's text output is the next
+  stage's input, stages are swappable without touching capture or
+  overlay, models swap by task behind the recognizer interface.
+- take records carry the pipeline id and per-stage outputs; retention
+  rules below apply per pipeline (overlay-only pipelines may keep
+  nothing beyond the take record).
+
 ## decisions (oz, 2026-12-17)
 
 - platform: lenovo/windows first, phone later.
@@ -131,13 +157,14 @@ three layers, same as research.md, with layer 3 as roadmap:
    - "scratch that" operates on scope, not transcribed. side log: nothing deleted silently,
      dropped segments restorable, straight transcript always viewable.
    - speaker awareness: voiceprint gate so other voices in the room don't enter the text.
-   - modes: verbatim, cleaned (default), command. gibberish/phoneme engine (bacalima) as a
-     later mode on the same capture layer.
+   - modes: verbatim, cleaned (default), command — pipeline definitions,
+     not modes bolted on. gibberish/phoneme engine (bacalima) is the
+     phoneme pipeline above, same capture layer.
    - destination context: which app/field, deck prompt window as a first-class destination.
 
 ## data
 
-- every take is a structured record: audio ref, raw transcript, cleaned text, timestamp,
+- every take is a structured record: pipeline id, per-stage outputs, audio ref, raw transcript, cleaned text, timestamp,
   target app, mode, cleanup path taken (llm vs fallback), glossary version.
 - text + metadata: kept forever, local, searchable.
 - audio: 7-day rolling retention, per-take pin keeps it longer, then deleted.
@@ -152,7 +179,9 @@ lowercase output, paste insertion with fallback, take history (text), seeded glo
 esc-cancel, recording indicator.
 
 out: state layer, speaker awareness, phone, per-app styles, snippets, verbatim/command modes
-beyond what falls out naturally, streaming insertion into apps, standalone shell.
+beyond what falls out naturally, streaming insertion into apps, standalone shell,
+phoneme/ipa pipelines (spec'd above, build after dictation device proof +
+phoneme model bench).
 
 ## open questions
 

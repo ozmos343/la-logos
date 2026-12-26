@@ -36,3 +36,21 @@ current rule only; this file keeps the quotes and dates.
   an enter keystroke ("being able to press enter to end the
   transcription would be useful", refined same minute: end + send
   in a message box, chunked enter after last segment).
+- 2026-12-26 ~04:22–04:25 cst, oz, pipeline model: phoneme toy
+  first ("similar thing to what bacca lima does, but make it real
+  time... transcribe phonemes live as i speak them", "just a pure
+  toy"), then generalization: "la.logos could be a thing that it's
+  like a voice to text interface. it doesn't really care about what
+  kind of text it produces or what kind of voices it receives. all
+  it cares about is putting up an overlay, displaying the
+  information in the overlay, then receiving voice, sending that to
+  its model and receiving text out and putting that in the overlay.
+  so you could swap the models around. you could also add a notion
+  of processors in between. so like it could do a thing that would
+  turn speech into phoneme, like ipa values, and then just output
+  that. or you could do another one that could turn it into ipa and
+  then have another model that would turn that into the nearest
+  english words just to see what sort of madness that you could do
+  that way." tacitus framing (pipeline definitions, keybind selects
+  pipeline, insertion optional, phoneme toy proves it) oz go
+  04:25 cst: "then write that shit, dog."
