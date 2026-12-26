@@ -48,9 +48,12 @@ if ($dep.sha256 -ne $brainSha) {
   throw "dependency sha256 $($dep.sha256) != brain file $brainSha"
 }
 $dllPath = Join-Path $ModuleDir 'CasuDeck.LaLogos.dll'
-$dllText = [Text.Encoding]::Unicode.GetString(
-  [IO.File]::ReadAllBytes($dllPath))
-if (-not $dllText.Contains($brainSha)) {
+$dllBytes = [IO.File]::ReadAllBytes($dllPath)
+$dllLatin = [Text.Encoding]::Latin1.GetString($dllBytes)
+$shaUtf16 = [Text.Encoding]::Latin1.GetString(
+  [Text.Encoding]::Unicode.GetBytes($brainSha))
+if (-not $dllLatin.Contains($brainSha) -and
+    -not $dllLatin.Contains($shaUtf16)) {
   throw 'compiled module does not carry the brain sha256; code/manifest would disagree'
 }
 $dllSha = (Get-FileHash $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
