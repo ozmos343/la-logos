@@ -37,7 +37,7 @@ attaches to, or kills the brain; it reads process state from
 `GetDependencyState("brain")` and asr readiness from `/status`.
 
 first activate seeds, write-only-when-absent: `[keys]
-dictation.hold=hold-capslock`, and `[logos] model_dir` / `python`
+logos.hold=hold-capslock`, and `[logos] model_dir` / `python`
 migrated from the retired standalone shell's
 `%AppData%\la-logos\settings.json` when the ini has none. existing
 ini values always win.
@@ -58,8 +58,9 @@ reference assembly never ships in the artifact.
 ## commands
 
 dictation is commands in the deck registry, declared by the module:
-`dictation.hold` (the hold-bind slug), `dictation.toggle`,
-`dictation.cancel`, `dictation.status` — palette and cheatsheet
+`logos.hold` (the hold-bind slug), `logos.toggle`,
+`logos.cancel`, `logos.status` — deck command ids carry the
+module prefix (`logos.`); host refuses the generation otherwise — palette and cheatsheet
 presence, dispatch through the module. the caps gestures below are
 the primary surface; they drive the brain endpoints directly:
 
@@ -78,14 +79,14 @@ recoverable (the text is in the stop response and in `GET /takes`).
 
 ## caps lock gestures (la.keys hold bind)
 
-caps is a la.keys hold bind: `[keys] dictation.hold=hold-capslock`.
+caps is a la.keys hold bind: `[keys] logos.hold=hold-capslock`.
 la.keys owns the hook, swallows the key, and dispatches raw edges —
 press `logos-hold`, release `logos-hold-release`, conditional esc
 `logos-hold-esc` while armed. auto-repeat is swallowed silent;
 synthetic releases precede capture suspend / rebind / drain, so no
 take sticks held. gesture timing stays module-side
 (`Logos.Core.HoldEdges` + `GestureMachine`). conditional esc is
-armed via `SetHoldEscArmed("dictation.hold", ...)` exactly while a
+armed via `SetHoldEscArmed("logos.hold", ...)` exactly while a
 take records. there is no module-owned keyboard hook.
 
 - hold caps = push-to-talk: press edge starts, release edge stops.

@@ -256,6 +256,18 @@ public class HoldEdgeTests
     }
 
     [Fact]
+    public void CommandIdsCarryModulePrefix()
+    {
+        // host validation: command id must start with its
+        // module ("logos."); build 13 shipped dictation.*
+        // ids and the generation was refused on device.
+        Assert.NotEmpty(HoldEdges.CommandIds);
+        foreach (var id in HoldEdges.CommandIds)
+            Assert.StartsWith("logos.", id);
+        Assert.Equal("logos.hold", HoldEdges.Slug);
+    }
+
+    [Fact]
     public void SyntheticReleaseEndsHoldTake()
     {
         // capture suspend / rebind / drain: la.keys sends a

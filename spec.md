@@ -74,7 +74,7 @@ phone is later. phone dictation is a keyboard-replacement problem, a second prod
   command model; edges are binds. landed 2026-12-25: la.keybinds renamed
   la.keys and grew hold binds (hold-<key>: press/release raw edges, key
   swallowed, conditional esc while armed, synthetic releases before
-  capture suspend). caps is `[keys] dictation.hold=hold-capslock`;
+  capture suspend). caps is `[keys] logos.hold=hold-capslock`;
   gesture timing stays module-side. no module-owned hook.
 
 ## architecture

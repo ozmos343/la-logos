@@ -13,7 +13,7 @@ namespace CasuDeck.LaLogos
     // la.logos: caps-gesture dictation as a casu-deck
     // module (contract v16). caps edges arrive as la.keys
     // hold-bind dispatches (hold-capslock on the
-    // dictation.hold command slug): press = logos-hold,
+    // logos.hold command slug): press = logos-hold,
     // release = logos-hold-release, conditional esc =
     // logos-hold-esc while armed. gesture timing
     // (hold/tap/double-tap) stays module-side in
@@ -55,7 +55,7 @@ namespace CasuDeck.LaLogos
             new ModuleCommandDescriptor
             {
                 // the hold-bind slug: [keys]
-                // dictation.hold=hold-capslock (seeded on
+                // logos.hold=hold-capslock (seeded on
                 // first activate when unbound). press and
                 // release dispatch logos-hold /
                 // logos-hold-release; conditional esc
@@ -72,7 +72,7 @@ namespace CasuDeck.LaLogos
             },
             new ModuleCommandDescriptor
             {
-                Id = "dictation.toggle",
+                Id = HoldEdges.ToggleId,
                 Module = "logos",
                 Title = "toggle dictation",
                 Description =
@@ -83,7 +83,7 @@ namespace CasuDeck.LaLogos
             },
             new ModuleCommandDescriptor
             {
-                Id = "dictation.cancel",
+                Id = HoldEdges.CancelId,
                 Module = "logos",
                 Title = "cancel dictation",
                 Description =
@@ -94,7 +94,7 @@ namespace CasuDeck.LaLogos
             },
             new ModuleCommandDescriptor
             {
-                Id = "dictation.status",
+                Id = HoldEdges.StatusId,
                 Module = "logos",
                 Title = "dictation status",
                 Description =
@@ -586,7 +586,7 @@ namespace CasuDeck.LaLogos
         }
 
         // first-activate seeding, write-only-when-absent:
-        // the default hold bind ([keys] dictation.hold=
+        // the default hold bind ([keys] logos.hold=
         // hold-capslock) so caps works without a palette
         // capture first, and [logos] model_dir/python
         // migrated from the retired standalone shell's
@@ -605,7 +605,12 @@ namespace CasuDeck.LaLogos
                 {
                     Section = "keys",
                     Key = HoldEdges.Slug,
-                    Value = HoldEdges.DefaultBindSpec,
+                    // migrate a bind seeded/rebound under
+                    // the pre-rename dictation.hold slug;
+                    // absent that, the default hold bind.
+                    Value = _host.GetIniValue(
+                        "keys", HoldEdges.LegacySlug)
+                        ?? HoldEdges.DefaultBindSpec,
                 });
             var legacy = ReadLegacyShellSettings();
             if (legacy != null)

@@ -42,6 +42,38 @@ if ($dep.id -ne 'brain' -or
     ($dep.args -join "`n") -ne ($expectedArgs -join "`n")) {
   throw 'module.json dependency disagrees with BrainDependency declaration'
 }
+# deck command ids must start with the module prefix
+# ("logos."): host refuses the whole generation
+# otherwise (build 13 shipped dictation.* ids, caps did
+# nothing on device). scan declared ids in source and
+# the compiled core dll strings.
+$repoRoot = Split-Path $PSScriptRoot -Parent
+$idSources = @(
+  (Join-Path $repoRoot 'module/la.logos/LogosModule.cs'),
+  (Join-Path $repoRoot 'shell/Logos.Core/HoldEdges.cs'))
+foreach ($src in $idSources) {
+  foreach ($m in [regex]::Matches(
+      (Get-Content $src -Raw),
+      'Id\s*=\s*"([^"]+)"|const string (?:Slug|ToggleId|CancelId|StatusId) = "([^"]+)"')) {
+    $id = @($m.Groups[1].Value, $m.Groups[2].Value) | Where-Object { $_ } |
+      Select-Object -First 1
+    if (-not $id.StartsWith('logos.')) {
+      throw "command id '$id' in $src must start with module 'logos.'"
+    }
+  }
+}
+$coreDll = Join-Path $ModuleDir 'Logos.Core.dll'
+$coreLatin = [Text.Encoding]::Latin1.GetString(
+  [IO.File]::ReadAllBytes($coreDll))
+foreach ($id in @('logos.hold', 'logos.toggle',
+    'logos.cancel', 'logos.status')) {
+  $idUtf16 = [Text.Encoding]::Latin1.GetString(
+    [Text.Encoding]::Unicode.GetBytes($id))
+  if (-not $coreLatin.Contains($id) -and
+      -not $coreLatin.Contains($idUtf16)) {
+    throw "compiled core does not carry command id $id"
+  }
+}
 $brainPath = Join-Path $ModuleDir 'logos-brain.exe'
 $brainSha = (Get-FileHash $brainPath -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($dep.sha256 -ne $brainSha) {

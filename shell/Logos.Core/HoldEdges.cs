@@ -13,7 +13,17 @@ public sealed class HoldEdges
 {
     // command id the [keys] ini override sits on, and the
     // slug conditional esc is armed by.
-    public const string Slug = "dictation.hold";
+    public const string Slug = "logos.hold";
+    public const string ToggleId = "logos.toggle";
+    public const string CancelId = "logos.cancel";
+    public const string StatusId = "logos.status";
+    // every deck command id this module declares; host
+    // validation requires each to start with the module
+    // prefix "logos." (build 13 shipped dictation.* ids
+    // and the generation was refused on device).
+    public static readonly string[] CommandIds =
+        { Slug, ToggleId, CancelId, StatusId };
+    public const string LegacySlug = "dictation.hold";
     public const string PressAction = "logos-hold";
     public const string ReleaseAction = "logos-hold-release";
     public const string EscAction = "logos-hold-esc";
