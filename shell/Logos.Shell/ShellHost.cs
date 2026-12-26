@@ -249,7 +249,8 @@ internal sealed class ShellHost : IDisposable
         {
             // press edge is dictation.start per contract; hold-vs-tap
             // resolves after, so mode is recorded as hold.
-            if (!await _brain.StartAsync("hold", target))
+            var start = await _brain.StartAsync("hold", target);
+            if (!start.Ok)
             {
                 Application.Current.Dispatcher.Invoke(() =>
                     Balloon("la.logos: brain did not accept the take",

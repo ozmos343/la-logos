@@ -56,12 +56,34 @@ public sealed class BrainClient
         }
     }
 
-    public async Task<bool> StartAsync(string mode, string targetApp, string pipeline = "dictation")
+    public sealed record StartResult(bool Ok, string Error);
+
+    public async Task<StartResult> StartAsync(string mode, string targetApp, string pipeline = "dictation")
     {
-        var json = JsonSerializer.Serialize(new { mode, target_app = targetApp ?? "", pipeline });
-        using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".start", content);
-        return resp.IsSuccessStatusCode;
+        try
+        {
+            var json = JsonSerializer.Serialize(new { mode, target_app = targetApp ?? "", pipeline });
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var resp = await _http.PostAsync(BaseUrl + "/commands/" + pipeline + ".start", content);
+            if (resp.IsSuccessStatusCode)
+                return new StartResult(true, "");
+            var body = await resp.Content.ReadAsStringAsync();
+            var error = body;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                error = GetString(doc.RootElement, "error");
+                if (error.Length == 0) error = body;
+            }
+            catch { }
+            return new StartResult(false,
+                pipeline + " unavailable: " + error);
+        }
+        catch (Exception ex)
+        {
+            return new StartResult(false,
+                pipeline + ".start failed: " + ex.Message);
+        }
     }
 
     public async Task<StopResult> StopAsync(byte[] wav, string pipeline = "dictation")

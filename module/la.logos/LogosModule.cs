@@ -246,6 +246,7 @@ namespace CasuDeck.LaLogos
         private Dispatcher? _dispatcher;
 
         private bool _capturingTake;
+        private Task<BrainClient.StartResult>? _startTask;
         private string _takePipeline =
             Pipelines.DefaultId;
         private string _previewHeld = "";
@@ -855,23 +856,23 @@ namespace CasuDeck.LaLogos
             _takeStartedUtc = DateTime.UtcNow;
             var target = Native.ForegroundApp();
             var brain = _brain;
-            _ = Task.Run(async () =>
+            var pipeline = _takePipeline;
+            _startTask = Task.Run(async () =>
             {
-                // press edge is dictation.start per
-                // contract; hold-vs-tap resolves after, so
-                // mode is recorded as hold.
-                if (!await brain.StartAsync(
-                        "hold", target, _takePipeline)
-                    && !_drained)
+                var start = await brain.StartAsync(
+                    "hold", target, pipeline);
+                if (!start.Ok && !_drained)
                 {
                     Post(() => Toast(
-                        "la.logos: brain did not accept " +
-                        "the take",
-                        _takePipeline + ".start failed — " +
-                        "is the " +
-                        "brain up? " + _brainStatus,
+                        "la.logos: " + pipeline +
+                        " did not start",
+                        start.Error +
+                        " — check the pipeline's model " +
+                        "directory setting, then restart " +
+                        "the brain.",
                         error: true));
                 }
+                return start;
             });
         }
 
@@ -880,6 +881,9 @@ namespace CasuDeck.LaLogos
             if (!_capturingTake || _overlay == null
                 || !_overlay.IsVisible || _drained
                 || _take.TooShort)
+                return;
+            if (_startTask != null
+                && !(await _startTask).Ok)
                 return;
             var text = await _brain.PreviewAsync(
                 _take.WindowWav(12), _takePipeline);
@@ -913,6 +917,17 @@ namespace CasuDeck.LaLogos
         private async Task StopTakeAsync(bool sendEnter)
         {
             _capturingTake = false;
+            // never post stop after a failed start: brain
+            // 409 "send X.start first" masks the real
+            // start reason already toasted (oz f9 phoneme
+            // 2026-12-26).
+            if (_startTask != null
+                && !(await _startTask).Ok)
+            {
+                _overlay?.Hide();
+                UpdateChip();
+                return;
+            }
             if (_take.TooShort)
             {
                 // capture delivered (almost) nothing: empty pre-roll
