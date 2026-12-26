@@ -53,10 +53,17 @@ internal sealed class MicCapture : IDisposable
     [DllImport("winmm.dll")]
     private static extern uint waveInOpen(out IntPtr phwi, int uDeviceID, ref WAVEFORMATEX pwfx,
         WaveInProc dwCallback, IntPtr dwInstance, uint fdwOpen);
+    // headers by pointer, never ref struct: winmm keeps the
+    // LPWAVEHDR and writes dwBytesRecorded/dwFlags into it
+    // asynchronously. a ref struct marshals a copy whose
+    // address dangles after the call -- device queues a dead
+    // pointer, callbacks never deliver, every take captures
+    // 0 samples (oz device 2026-12-26, 4-6s holds toasted
+    // too-short). allocated header memory is the contract.
     [DllImport("winmm.dll")]
-    private static extern uint waveInPrepareHeader(IntPtr hwi, ref WAVEHDR pwh, uint cbwh);
+    private static extern uint waveInPrepareHeader(IntPtr hwi, IntPtr pwh, uint cbwh);
     [DllImport("winmm.dll")]
-    private static extern uint waveInAddBuffer(IntPtr hwi, ref WAVEHDR pwh, uint cbwh);
+    private static extern uint waveInAddBuffer(IntPtr hwi, IntPtr pwh, uint cbwh);
     [DllImport("winmm.dll")]
     private static extern uint waveInStart(IntPtr hwi);
     [DllImport("winmm.dll")]
@@ -64,7 +71,7 @@ internal sealed class MicCapture : IDisposable
     [DllImport("winmm.dll")]
     private static extern uint waveInReset(IntPtr hwi);
     [DllImport("winmm.dll")]
-    private static extern uint waveInUnprepareHeader(IntPtr hwi, ref WAVEHDR pwh, uint cbwh);
+    private static extern uint waveInUnprepareHeader(IntPtr hwi, IntPtr pwh, uint cbwh);
     [DllImport("winmm.dll")]
     private static extern uint waveInClose(IntPtr hwi);
 
@@ -106,12 +113,18 @@ internal sealed class MicCapture : IDisposable
             };
             _headers[i] = Marshal.AllocHGlobal(Marshal.SizeOf<WAVEHDR>());
             Marshal.StructureToPtr(header, _headers[i], false);
-            header = Marshal.PtrToStructure<WAVEHDR>(_headers[i]);
-            waveInPrepareHeader(_device, ref header, (uint)Marshal.SizeOf<WAVEHDR>());
-            Marshal.StructureToPtr(header, _headers[i], false);
-            header = Marshal.PtrToStructure<WAVEHDR>(_headers[i]);
-            waveInAddBuffer(_device, ref header, (uint)Marshal.SizeOf<WAVEHDR>());
-            Marshal.StructureToPtr(header, _headers[i], false);
+            rc = waveInPrepareHeader(_device, _headers[i], (uint)Marshal.SizeOf<WAVEHDR>());
+            if (rc != 0)
+            {
+                error = "microphone buffer prepare failed (winmm error " + rc + ")";
+                return false;
+            }
+            rc = waveInAddBuffer(_device, _headers[i], (uint)Marshal.SizeOf<WAVEHDR>());
+            if (rc != 0)
+            {
+                error = "microphone buffer queue failed (winmm error " + rc + ")";
+                return false;
+            }
         }
         // running before start: buffers can complete
         // immediately, and a callback that sees
@@ -141,10 +154,9 @@ internal sealed class MicCapture : IDisposable
             Samples?.Invoke(samples);
         }
         if (!_running || _device == IntPtr.Zero) return;
-        // requeue the same buffer; never write the
-        // header back after handing it to the device
-        // (the device owns it from here).
-        waveInAddBuffer(_device, ref header, (uint)Marshal.SizeOf<WAVEHDR>());
+        // requeue by the same allocated header pointer the
+        // device handed back in dwParam1.
+        waveInAddBuffer(_device, dwParam1, (uint)Marshal.SizeOf<WAVEHDR>());
     }
 
     public void Dispose()
@@ -156,8 +168,7 @@ internal sealed class MicCapture : IDisposable
         for (var i = 0; i < BufferCount; i++)
         {
             if (_headers[i] == IntPtr.Zero) continue;
-            var header = Marshal.PtrToStructure<WAVEHDR>(_headers[i]);
-            waveInUnprepareHeader(_device, ref header, (uint)Marshal.SizeOf<WAVEHDR>());
+            waveInUnprepareHeader(_device, _headers[i], (uint)Marshal.SizeOf<WAVEHDR>());
             Marshal.FreeHGlobal(_headers[i]);
             Marshal.FreeHGlobal(_buffers[i]);
         }

@@ -831,16 +831,31 @@ namespace CasuDeck.LaLogos
                 // plus a short hold, e.g. mic just started. never post
                 // it — parakeet dies on zero frames. cancel brain-side
                 // state and say it plainly.
+                var elapsed = DateTime.UtcNow - _takeStartedUtc;
                 _host?.Log("la.logos: empty take discarded, " +
-                    _take.Count + " samples captured");
+                    _take.Count + " samples captured, " +
+                    elapsed.TotalSeconds.ToString("0.0") +
+                    "s held");
                 _overlay?.Hide();
                 UpdateChip();
                 _ = _brain.CancelAsync();
-                Toast(
-                    "la.logos: nothing captured",
-                    "that take was too short to transcribe — " +
-                    "hold caps a beat longer.",
-                    error: true);
+                // a multi-second hold capturing nothing is a
+                // dead mic, not a short take: name it, never
+                // blame the hold (oz 2026-12-26).
+                if (elapsed.TotalSeconds >= 1.0)
+                    Toast(
+                        "la.logos: microphone captured nothing",
+                        "held " +
+                        elapsed.TotalSeconds.ToString("0") +
+                        "s, 0 samples — mic capture is not " +
+                        "delivering.",
+                        error: true);
+                else
+                    Toast(
+                        "la.logos: nothing captured",
+                        "that take was too short to transcribe — " +
+                        "hold caps a beat longer.",
+                        error: true);
                 return;
             }
             var wav = _take.ToWav();
