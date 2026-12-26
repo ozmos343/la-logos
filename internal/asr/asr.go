@@ -283,15 +283,22 @@ func (w *Worker) Transcribe(ctx context.Context, wavPath string) (Result, error)
 	return Result{Text: resp.Text, DecodeMS: decodeMS}, nil
 }
 
-// streaming ops: only the streaming worker implements
-// them; calling them on an offline worker fails loud with
-// the worker's unknown-op error.
-func (w *Worker) StreamReset(ctx context.Context) error {
+// StreamingWorker is a Worker running the streaming
+// script. streaming ops live on this wrapper only, never
+// on Worker itself: parakeet/zipa workers must not satisfy
+// StreamRecognizer, or dictation start sends them
+// stream_reset and they answer unknown op (device
+// 2026-12-26). type split makes that unrepresentable.
+type StreamingWorker struct{ *Worker }
+
+var _ StreamRecognizer = (*StreamingWorker)(nil)
+
+func (w *StreamingWorker) StreamReset(ctx context.Context) error {
 	_, err := w.call(ctx, workerRequest{Op: "stream_reset"})
 	return err
 }
 
-func (w *Worker) StreamFeed(ctx context.Context, wavPath string) (StreamResult, error) {
+func (w *StreamingWorker) StreamFeed(ctx context.Context, wavPath string) (StreamResult, error) {
 	resp, err := w.call(ctx, workerRequest{Op: "stream_feed", Wav: wavPath})
 	if err != nil {
 		return StreamResult{}, err
@@ -299,7 +306,7 @@ func (w *Worker) StreamFeed(ctx context.Context, wavPath string) (StreamResult, 
 	return StreamResult{Partial: resp.Partial, Segments: resp.Segments, DecodeMS: resp.DecodeMS}, nil
 }
 
-func (w *Worker) StreamFlush(ctx context.Context) (StreamResult, error) {
+func (w *StreamingWorker) StreamFlush(ctx context.Context) (StreamResult, error) {
 	resp, err := w.call(ctx, workerRequest{Op: "stream_flush"})
 	if err != nil {
 		return StreamResult{}, err

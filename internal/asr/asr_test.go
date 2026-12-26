@@ -43,3 +43,15 @@ func TestWorkerProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// regression 2026-12-26: dictation start sent stream_reset
+// to parakeet because Worker itself satisfied
+// StreamRecognizer. offline worker must not; wrapper must.
+func TestOfflineWorkerIsNotStreaming(t *testing.T) {
+	if _, ok := any(&Worker{}).(StreamRecognizer); ok {
+		t.Fatal("*Worker satisfies StreamRecognizer; offline workers would get stream ops")
+	}
+	if _, ok := any(&StreamingWorker{}).(StreamRecognizer); !ok {
+		t.Fatal("*StreamingWorker must satisfy StreamRecognizer")
+	}
+}

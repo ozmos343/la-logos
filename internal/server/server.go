@@ -264,12 +264,19 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, def pipelin
 		writeError(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	if sr, ok := recog.(asr.StreamRecognizer); ok {
+	// reset only streaming pipelines: offline workers
+	// (parakeet/zipa) don't implement stream ops.
+	if def.Model == "zipformer-streaming" {
+		sr, ok := recog.(asr.StreamRecognizer)
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, fmt.Errorf("pipeline %q model %q is not a streaming recognizer; check the streaming model directory", def.ID, def.Model))
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		err := sr.StreamReset(ctx)
 		cancel()
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err)
+			writeError(w, http.StatusBadGateway, fmt.Errorf("pipeline %q model %q stream reset failed: %v; check the streaming model directory", def.ID, def.Model, err))
 			return
 		}
 	}

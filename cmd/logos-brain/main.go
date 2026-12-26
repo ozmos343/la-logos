@@ -204,5 +204,5 @@ func buildStreamingRecognizer(modelDir, python string, threads int, dataDir stri
 		log.Printf("streaming worker failed to start: %v", err)
 		return nil
 	}
-	return w
+	return &asr.StreamingWorker{Worker: w}
 }
