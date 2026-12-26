@@ -242,6 +242,12 @@ namespace CasuDeck.LaLogos
             _gestures = new GestureMachine(
                 _settings.MaxTakeSeconds * 1000L);
             _edges = new HoldEdges(_gestures);
+            // seed at Initialize as well as Activate:
+            // dependency args resolve ini at spawn and
+            // spawn precedes Activate, so the earlier the
+            // seed lands the sooner a restart picks it up.
+            // brain-side fallback covers the first spawn.
+            SeedDefaultBindAndSettings();
             host.Log("la.logos initialized (brain " +
                 _settings.BrainUrl + ", max take " +
                 _settings.MaxTakeSeconds + "s, overlay " +

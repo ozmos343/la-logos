@@ -31,6 +31,24 @@ func main() {
 	fakeText := flag.String("fake-asr", "", "scripted transcript for every take; for trying the shell without a model")
 	flag.Parse()
 
+	host, _, err := net.SplitHostPort(*addr)
+	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
+		log.Fatalf("addr must be loopback, got %q", *addr)
+	}
+	// bind first, before the ~4s model load: a port
+	// conflict must fail fast and diagnosably, not after
+	// loading asr into a process that then dies -- and
+	// never as a crash loop against the host restart cap.
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		if healthy, detail := probeExistingBrain(*addr); healthy {
+			log.Printf("port %s already held by a healthy la.logos brain (%s); exiting cleanly, holder serves. remove the standalone-era brain/task to let the host supervise this one", *addr, detail)
+			return
+		} else {
+			log.Fatalf("cannot bind %s: %v (%s)", *addr, err, detail)
+		}
+	}
+
 	dir := *dataDir
 	if dir == "" {
 		var err error
@@ -55,7 +73,11 @@ func main() {
 		}
 	}()
 
-	recognizer := buildRecognizer(*fakeText, *modelDir, *worker, *python, *threads)
+	model, py, source := resolveModelPython(*modelDir, *python)
+	if source != "" {
+		log.Printf("model/python from %s fallback (ini seeding lands after first dependency spawn): model-dir=%s python=%s", source, model, py)
+	}
+	recognizer := buildRecognizer(*fakeText, model, *worker, py, *threads)
 	defer recognizer.Close()
 
 	srv, err := server.New(st, recognizer, filepath.Join(dir, "tmp"))
@@ -63,10 +85,6 @@ func main() {
 		log.Fatal(err)
 	}
 
-	host, _, err := net.SplitHostPort(*addr)
-	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
-		log.Fatalf("addr must be loopback, got %q", *addr)
-	}
 	ready, state := recognizer.Ready()
 	log.Printf("logos-brain on http://%s data=%s asr_ready=%v (%s)", *addr, dir, ready, state)
 	httpSrv := &http.Server{Addr: *addr, Handler: srv.Handler()}
@@ -87,7 +105,7 @@ func main() {
 			_ = httpSrv.Shutdown(ctx)
 		}()
 	}
-	if err := httpSrv.ListenAndServe(); err != http.ErrServerClosed {
+	if err := httpSrv.Serve(ln); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 }
@@ -97,7 +115,7 @@ func buildRecognizer(fakeText, modelDir, worker, python string, threads int) asr
 		return asr.Fake{Text: fakeText}
 	}
 	if modelDir == "" {
-		return asr.Unavailable{Reason: "no -model-dir given; pass the parakeet model directory"}
+		return asr.Unavailable{Reason: "no model dir: -model-dir empty, no legacy settings.json ModelDir, no Documents/la-logos-eval model; set [logos] model_dir in deck options"}
 	}
 	script := worker
 	if script == "" {
